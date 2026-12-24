@@ -230,8 +230,10 @@ test('progress files cover the moment they are written and a while after', () =>
   assert.deepEqual([list[0], list.at(-1), list.includes(slot)], [slot - 4, slot + 8, true]);
 });
 
-test('a progress update that breaks off is an error to catch, not the end of the scrape', async () => {
-  for (let i = 0; i < 5; i++) await assert.rejects(git(['--version'], 'x'.repeat(500_000)), /stopped early/);
+test('git closing before it has read everything does not end the scrape', async () => {
+  const much = 'x'.repeat(500_000);
+  for (let i = 0; i < 5; i++) assert.match(await git(['--version'], much), /^git version/);
+  await assert.rejects(git(['no-such-command'], much), /failed/);
 });
 
 test('a plan is applied with its limits, and what was on file already is not news', async () => {

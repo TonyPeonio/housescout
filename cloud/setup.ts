@@ -126,7 +126,7 @@ const run = (cmd: string, args: string[], input = '') => new Promise<string>((ok
   c.stderr.on('data', (d) => { err += d; });
   c.on('error', () => no(new Error(`${cmd} is not installed or not on the path.`)));
   c.on('close', (code) => (code ? no(new Error(`${cmd} ${args.find((a) => /^[a-z]+$/.test(a)) ?? ''} failed: ${err.trim().split('\n').pop()}`)) : ok(out.trim())));
-  c.stdin.on('error', () => no(new Error(`${cmd} stopped early. Run the setup again.`)));
+  c.stdin.on('error', () => {}); // The exit code says whether it worked.
   c.stdin.end(input);
 });
 
