@@ -12,7 +12,7 @@ Only the owner of this repository, and people they add to it, can start a scrape
 
 | | Reads | Takes |
 |---|---|---|
-| **Scrape now** | New listings, price changes near the top of each site, and every favorite | 3 to 5 minutes |
+| **Scrape now** | New listings, price changes near the top of each site, and every favorite | 2 to 5 minutes |
 | **Scheduled**, twice a day | Everything | 10 to 40 minutes |
 
 To start a full scrape yourself, open the [Actions page](https://github.com/TonyPeonio/housescout/actions/workflows/scrape.yml) and press "Run workflow". Scheduled scrapes use the searches you last sent with Scrape now.
