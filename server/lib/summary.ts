@@ -150,7 +150,8 @@ export async function sendSummary(kind: 'manual' | 'schedule', runAt: string): P
   if (!e.enabled) return (result = 'off');
   if ((kind === 'manual' && e.when !== 'every') || (e.when === 'daily' && last && Date.now() - +new Date(last) < 20 * HOUR)) return (result = 'not due');
   const d = digest(last ?? new Date(+new Date(runAt) - 24 * HOUR).toISOString(), runAt);
-  if (d.empty && settings().notify.onlyWhenNew) return (result = 'nothing new');
+  // The first one always goes out, so whoever set this up sees that it works.
+  if (d.empty && last && settings().notify.onlyWhenNew) return (result = 'nothing new');
   try { await post(d); kv.set('summary.at', at); return (result = 'sent'); }
   catch (x) { console.error(`[email] ${(x as Error).message}`); return (result = (x as any).why); }
 }

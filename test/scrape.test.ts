@@ -15,7 +15,7 @@ const { saveSettings } = await import('../server/lib/settings.ts');
 const { loadStore, props } = await import('../server/lib/store.ts');
 const { track } = await import('../server/lib/track.ts');
 const { kv } = await import('../server/lib/settings.ts');
-const { digest, lastSummary } = await import('../server/lib/summary.ts');
+const { digest, lastSummary, sendSummary } = await import('../server/lib/summary.ts');
 const { progress } = await import('../server/lib/progress.ts');
 
 // Newest first, three to a page, the way the real broker site lists them.
@@ -128,6 +128,17 @@ async function mailServer(password: string) {
   await new Promise<void>((r) => { s.listen(0, '127.0.0.1', r); });
   return { got, port: (s.address() as net.AddressInfo).port, close: () => s.close() };
 }
+
+test('the first summary goes out even with nothing to tell', async (t) => {
+  const box = await mailServer('right');
+  t.after(() => { box.close(); for (const k of ['EMAIL_ADDRESS', 'EMAIL_PASSWORD', 'EMAIL_HOST']) delete process.env[k]; saveSettings({ notify: { email: { enabled: false } } }); run("DELETE FROM settings WHERE key = 'summary.at'"); });
+  Object.assign(process.env, { EMAIL_ADDRESS: 'pat@example.test', EMAIL_PASSWORD: 'right', EMAIL_HOST: `127.0.0.1:${box.port}` });
+  saveSettings({ notify: { email: { enabled: true } } });
+  const later = new Date(Date.now() + 48 * 3_600_000).toISOString();
+  assert.equal(await sendSummary('manual', later), 'sent');
+  assert.match(box.got[1], /[Nn]othing new/);
+  assert.equal(await sendSummary('manual', later), 'nothing new');
+});
 
 test('the summary is sent when it is due, once, and a refused password is reported without the address', async (t) => {
   const box = await mailServer('right');
