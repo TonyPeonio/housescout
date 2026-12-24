@@ -57,7 +57,7 @@ jobs:
     if: ${{ !cancelled() && needs.scrape.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    concurrency: { group: site, cancel-in-progress: false }
+    concurrency: { group: pages, cancel-in-progress: false }
     permissions:
       contents: read
       pages: write
