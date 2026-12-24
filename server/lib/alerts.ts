@@ -9,7 +9,7 @@ import { prop } from './store.ts';
 
 export interface Alert { type: string; propertyId: number | null; searchId: number | null; title: string; body: string; push: boolean }
 
-const usd = (n: number | null | undefined) => (n == null ? 'no price' : '$' + Math.round(n).toLocaleString('en-US'));
+const usd = (n: number | null | undefined) => (n == null ? 'no price' : (n < 0 ? '−$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US'));
 const where = (p: Property) => `${p.address}${p.unit ? ` #${p.unit}` : ''}, ${p.city}`;
 const facts = (p: Property) => [p.beds != null && `${p.beds} bd`, p.baths != null && `${p.baths} ba`, p.sqft && `${p.sqft.toLocaleString('en-US')} sq ft`, p.yearBuilt && `built ${p.yearBuilt}`].filter(Boolean).join(', ');
 const deal = (p: Property) => { const m = p.metrics; return !m ? '' : [m.flipProfit != null && `flip profit ${usd(m.flipProfit)}`, m.capRate != null && `cap rate ${m.capRate.toFixed(1)}%`, `score ${m.score}`].filter(Boolean).join(', '); };
@@ -23,7 +23,7 @@ export function buildAlerts(changes: Change[], fresh: { search: SavedSearch; ids
     if (!list.length) continue;
     const base = { searchId: search.id, push: search.notify.push };
     if (first || list.length > 12) {
-      out.push({ ...base, type: 'match', propertyId: null, title: `${list.length} ${first ? 'homes match' : 'new matches for'} ${search.name}`, body: list.slice(0, 3).map((p) => `${where(p)} at ${usd(p.price)}`).join('; ') });
+      out.push({ ...base, type: 'match', propertyId: null, title: `${list.length.toLocaleString('en-US')} ${first ? 'homes match' : 'new matches for'} ${search.name}`, body: list.slice(0, 3).map((p) => `${where(p)} at ${usd(p.price)}`).join('; ') });
       if (!first) for (const p of list.slice(0, 5)) out.push({ ...base, type: 'match', propertyId: p.id, title: `${usd(p.price)} · ${where(p)}`, body: [search.name, facts(p), deal(p)].filter(Boolean).join(' · ') });
     } else for (const p of list) out.push({ ...base, type: 'match', propertyId: p.id, title: `${usd(p.price)} · ${where(p)}`, body: [search.name, facts(p), deal(p)].filter(Boolean).join(' · ') });
   }

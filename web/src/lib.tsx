@@ -50,17 +50,17 @@ export async function api<T = any>(path: string, body?: unknown, method = body =
   return j as T;
 }
 
-export function useApi<T>(path: string | null, body?: unknown): { data: T | null; error: string | null; loading: boolean; reload: () => void; set: (d: T) => void } {
-  const [s, setS] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: !!path });
+export function useApi<T>(path: string | null, body?: unknown): { data: T | null; /** What `data` was the answer to. Behind `body` while loading. */ asked?: any; error: string | null; loading: boolean; reload: () => void; set: (d: T) => void } {
+  const [s, setS] = useState<{ data: T | null; asked?: any; error: string | null; loading: boolean }>({ data: null, error: null, loading: !!path });
   const [n, setN] = useState(0);
   const key = path + JSON.stringify(body ?? null), turn = useRef(0);
   useEffect(() => {
     if (!path) return;
     const mine = ++turn.current;
     setS((x) => ({ ...x, loading: true }));
-    api<T>(path, body).then((data) => { if (mine === turn.current) setS({ data, error: null, loading: false }); }, (e) => { if (mine === turn.current) setS((x) => ({ ...x, error: e.message, loading: false })); });
+    api<T>(path, body).then((data) => { if (mine === turn.current) setS({ data, asked: body, error: null, loading: false }); }, (e) => { if (mine === turn.current) setS((x) => ({ ...x, error: e.message, loading: false })); });
   }, [key, n]);
-  return { ...s, reload: useCallback(() => setN((x) => x + 1), []), set: (data) => setS({ data, error: null, loading: false }) };
+  return { ...s, reload: useCallback(() => setN((x) => x + 1), []), set: (data) => setS((x) => ({ ...x, data, error: null, loading: false })) };
 }
 
 // ---------------------------------------------------------------- live updates
