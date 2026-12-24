@@ -1,5 +1,6 @@
 // Settings that only exist on GitHub Pages: the connection to the scraper, and backing up what this browser holds.
 import { useRef, useState } from 'react';
+import { TIMES_UTC } from '../../../shared/plan.ts';
 import { ago, api, clock, saveFile, soon, useApp } from '../lib.tsx';
 import { Btn, CloudNote, Text } from '../ui.tsx';
 
@@ -8,7 +9,7 @@ export function Connect() {
   const make = `https://github.com/settings/personal-access-tokens/new?name=HouseScout&description=${encodeURIComponent('Lets the HouseScout site start scrapes and send its searches')}&target_name=${owner}&expires_in=366&actions=write&secrets=write`;
   const connect = async () => { setBusy(true); if (await attempt(api('/cloud/connect', { token }), 'Connected. The scraper has your searches and favorites.')) setToken(''); setBusy(false); reload(); };
   return <section className="panel setsec" id="github"><h2>Scraping on GitHub</h2>
-    <p className="sub">GitHub scrapes every day around {boot.nextRun && [boot.nextRun, new Date(+new Date(boot.nextRun) + 11 * 3600_000).toISOString()].map(clock).sort().join(' and ')}, whether or not your computer is on. {boot.nextRun && `Next run ${soon(boot.nextRun)}.`} It often starts a few minutes late.{c.at && ` These listings are from ${ago(c.at)}.`}</p>
+    <p className="sub">GitHub scrapes every day around {TIMES_UTC.map((t) => new Date(`${new Date().toISOString().slice(0, 10)}T${t}:00Z`)).sort((a, b) => a.getHours() - b.getHours()).map((d) => clock(d.toISOString())).join(' and ')}, whether or not your computer is on. {boot.nextRun && `Next run ${soon(boot.nextRun)}.`} It often starts a few minutes late.{c.at && ` These listings are from ${ago(c.at)}.`}</p>
     {c.connected ? <><p><b>Connected to {c.repo}.</b> Changes to your searches, favorites and costs are sent on their own a few seconds after you make them.</p><CloudNote />
       <div className="acts"><Btn small onClick={async () => { await attempt(api('/cloud/send', {}), 'Sent'); reload(); }}>Send my searches again</Btn><Btn small onClick={async () => { await attempt(api('/cloud/disconnect', {}), 'Disconnected. The token is gone from this browser; delete it on GitHub too if you no longer need it.'); reload(); }}>Disconnect this browser</Btn></div></>
       : <><p>Until it's connected, GitHub scrapes the starter areas. Connecting lets this site send your own searches and favorites, and start a scrape with one press.</p>

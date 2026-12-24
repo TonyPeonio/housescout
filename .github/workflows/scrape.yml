@@ -12,15 +12,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: site
-  cancel-in-progress: false
-
 jobs:
   scrape:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    concurrency: { group: scrape, cancel-in-progress: false }
     permissions:
       contents: write # the "data" branch
       actions: write # the last step
@@ -60,28 +57,36 @@ jobs:
     if: ${{ !cancelled() && needs.scrape.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency: { group: site, cancel-in-progress: false }
     permissions:
       contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.again.outputs.page_url }}
     steps:
+      # The newest code, not the code from when a long scrape began.
       - uses: actions/checkout@v7
+        with: { ref: main }
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
       - name: Build
-        run: npm run build:pages
-        env:
-          VITE_REPO: ${{ github.repository }}
-          VITE_BASE: /${{ github.event.repository.name }}/
+        run: VITE_REPO="$GITHUB_REPOSITORY" VITE_BASE="/${GITHUB_REPOSITORY#*/}/" npm run build:pages
       - name: Add the listings
         run: bash cloud/restore.sh web/dist-pages/data
       - uses: actions/upload-pages-artifact@v5
         with: { path: web/dist-pages }
       - id: deploy
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      # GitHub sometimes can't find an upload made a second ago.
+      - name: Wait before trying again
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: again
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5
