@@ -10,8 +10,10 @@ import { SLOT, type Live } from '../shared/plan.ts';
 
 const env = process.env, NOTE = path.join(env.RUNNER_TEMP ?? '.', 'housescout-live.json');
 const WHO = ['github-actions[bot]', '41898282+github-actions[bot]@users.noreply.github.com'], ME = { GIT_AUTHOR_NAME: WHO[0], GIT_AUTHOR_EMAIL: WHO[1], GIT_COMMITTER_NAME: WHO[0], GIT_COMMITTER_EMAIL: WHO[1] };
-const git = (args: string[], input = '') => new Promise<string>((ok, no) => {
+export const git = (args: string[], input = '') => new Promise<string>((ok, no) => {
   const c = execFile('git', args, { env: { ...env, ...ME }, timeout: 30_000 }, (e, out) => (e ? no(new Error(`git ${args[0]} failed`)) : ok(out.trim())));
+  // Git can close before it has read everything. Without this, that error would end the scrape too.
+  c.stdin!.on('error', () => no(new Error(`git ${args[0]} stopped early`)));
   c.stdin!.end(input);
 });
 

@@ -20,7 +20,7 @@ const { ingest } = await import('../server/lib/ingest.ts');
 const { analyze } = await import('../server/lib/analyze.ts');
 const { loadStore, props } = await import('../server/lib/store.ts');
 const { applyPlan, choosePlan, publish, readPlan } = await import('../server/cloud.ts');
-const { names } = await import('../server/beacon.ts');
+const { git, names } = await import('../server/beacon.ts');
 const { condense, readCondition } = await import('../server/lib/condition.ts');
 const { matches } = await import('../server/lib/match.ts');
 
@@ -228,6 +228,10 @@ test('the scraper uses the newest searches it can open, and keeps them sealed', 
 test('progress files cover the moment they are written and a while after', () => {
   const at = 1_800_000_007_000, slot = Math.floor(at / 1000 / SLOT), list = names(at, 8);
   assert.deepEqual([list[0], list.at(-1), list.includes(slot)], [slot - 4, slot + 8, true]);
+});
+
+test('a progress update that breaks off is an error to catch, not the end of the scrape', async () => {
+  for (let i = 0; i < 5; i++) await assert.rejects(git(['--version'], 'x'.repeat(500_000)), /stopped early/);
 });
 
 test('a plan is applied with its limits, and what was on file already is not news', async () => {
