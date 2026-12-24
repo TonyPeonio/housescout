@@ -6,7 +6,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { fingerprint, type Live, type Meta, type Plan, type Watched } from '../shared/plan.ts';
-import { findSealed, unseal } from '../shared/seal.ts';
+import { findSealed, seal, unseal } from '../shared/seal.ts';
+import { PLAN_KEY } from '../shared/key.ts';
 import { beacon } from './beacon.ts';
 import type { LocationSpec } from '../shared/types.ts';
 
@@ -120,6 +121,7 @@ export async function publish(out: string, at: string, status: string, specs: Lo
 }
 
 async function main(from: string, to: string) {
+  if (process.env.HOUSESCOUT_KEY) say((await unseal(await seal('ok', PLAN_KEY), process.env.HOUSESCOUT_KEY)) ? 'The key opens what the site seals.' : 'HOUSESCOUT_KEY does not belong to shared/key.ts, so searches sent from the site cannot be opened.');
   const { plan, sealed } = await choosePlan(from, process.env);
   const event = process.env.HOUSESCOUT_TRIGGER, fast = event === 'issues', [owner, repo] = (process.env.GITHUB_REPOSITORY ?? 'owner/site').split('/');
   process.env.HOUSESCOUT_SITE ??= `https://${owner.toLowerCase()}.github.io/${repo}`;

@@ -43,7 +43,8 @@ export async function handle(method: string, url: string, body?: unknown): Promi
   try {
     if (own) return { status: 200, json: JSON.parse(JSON.stringify((await own(body)) ?? { ok: true })) };
     const r = await router.handle(method, url, body);
-    if (method === 'GET' && url === '/bootstrap') r.json.cloud = await cloud();
+    // The first look at GitHub may have come back while the searches were being sealed.
+    if (method === 'GET' && url === '/bootstrap') { r.json.cloud = await cloud(); r.json.run = runState(); }
     if (r.status >= 400 || method === 'GET' || ASKS.test(url)) return r;
     const f = /^\/properties\/(\d+)\/facts$/.exec(url);
     if (f) mine.rememberFacts(Number(f[1]), body as any);
