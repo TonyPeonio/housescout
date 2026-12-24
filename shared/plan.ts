@@ -1,5 +1,8 @@
 // What the website hands to the scraper on GitHub. It travels as an encrypted repository secret, because the repository is public.
-import type { Assumptions, RehabRates, SavedSearch, Status } from './types.ts';
+import type { Assumptions, RehabRates, SavedSearch } from './types.ts';
+
+/** When .github/workflows/scrape.yml runs. A test keeps the two in step. */
+export const TIMES_UTC = ['01:23', '14:23'];
 
 export interface Watched {
   key: string; address: string; unit: string | null; city: string; state: string; zip: string;
@@ -31,5 +34,3 @@ export function fingerprint(v: unknown): string {
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(36);
 }
-
-export const LIVE: Status[] = ['active', 'pending', 'coming_soon'];

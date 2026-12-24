@@ -18,14 +18,30 @@ export interface Settings {
   };
   rentcastKey: string; favoriteDropPct: number;
 }
+/** Present only on GitHub Pages, where scraping happens on GitHub and everything personal stays in the browser. */
+export interface Cloud {
+  repo: string; url: string; connected: boolean;
+  /** The scraper has the searches and favorites as they are now. */
+  sent: boolean; sendError: string | null;
+  /** Link to the last scrape, if it failed. */
+  failed: string | null;
+  /** Newer listings are published than the ones on screen. */
+  waiting: boolean; at: string | null;
+}
 export interface Boot {
+  cloud?: Cloud;
   settings: Settings; searches: SavedSearch[]; run: RunState | null; unread: number; rate: { rate: number; asOf: string | null };
   market: { updatedAt: string | null; loading: boolean; zips: number; error: string | null }; nextRun: string | null; total: number;
   sources: SourceInfo[]; signals: Pick<Signal, 'key' | 'label' | 'group'>[];
 }
 
 // ---------------------------------------------------------------- requests
+let backend: Awaited<ReturnType<typeof import('./cloud/boot.ts').open>> | null = null;
+/** On GitHub Pages, loads the listings and the code that answers for the server. Elsewhere there is nothing to do. */
+export async function openSite() { if (__CLOUD__) backend = await (await import('./cloud/boot.ts')).open(); }
+
 export async function api<T = any>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+  if (__CLOUD__) { const a = await backend!.handle(method, path, body); if (a.status >= 400) throw new Error(a.json.error); return a.json as T; }
   let r: Response;
   try { r = await fetch('/api' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); }
   catch { throw new Error('HouseScout is not running. Start it again, then reload this page.'); }
@@ -52,6 +68,7 @@ type LiveFn = (type: string, data: any) => void;
 const live = new Set<LiveFn>();
 let es: EventSource | null = null;
 export function connect() {
+  if (__CLOUD__) { backend!.listen((t, d) => live.forEach((f) => f(t, d))); return; }
   if (es) return;
   es = new EventSource('/api/stream');
   for (const t of ['run', 'data', 'alerts']) es.addEventListener(t, (e) => live.forEach((f) => f(t, JSON.parse((e as MessageEvent).data))));
@@ -73,14 +90,16 @@ export const useApp = () => useContext(AppCtx);
 // ---------------------------------------------------------------- routing
 const subs = new Set<() => void>();
 window.addEventListener('popstate', () => subs.forEach((f) => f()));
+/** The folder the site is served from, without its last slash. Page addresses in the code start after it. */
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 export function go(to: string, replace = false) {
-  history[replace ? 'replaceState' : 'pushState'](null, '', to);
+  history[replace ? 'replaceState' : 'pushState'](null, '', BASE + to);
   if (!replace) window.scrollTo(0, 0);
   subs.forEach((f) => f());
 }
-export const useLoc = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => location.pathname + location.search);
+export const useLoc = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => (location.pathname.slice(BASE.length) || '/') + location.search);
 export function Link({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
-  return <a href={to} {...rest} onClick={(e: MouseEvent<HTMLAnchorElement>) => { rest.onClick?.(e); if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(to); }} />;
+  return <a href={BASE + to} {...rest} onClick={(e: MouseEvent<HTMLAnchorElement>) => { rest.onClick?.(e); if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); go(to); }} />;
 }
 
 /** Remembers a value for this browser tab, so going back to a page finds it as it was left. */
@@ -133,10 +152,15 @@ export const facts = (p: Pick<Property, 'beds' | 'baths' | 'sqft' | 'type' | 'un
   p.beds != null && `${num(p.beds)} bd`, p.baths != null && `${num(p.baths, 1)} ba`, p.sqft && `${num(p.sqft)} sq ft`, p.type === 'land' && p.lotAcres && `${num(p.lotAcres, 2)} acres`,
 ].filter(Boolean).join(' · ') || TYPE[p.type];
 
-export async function download(path: string, body: unknown, name: string) {
+async function exported(path: string, body: unknown): Promise<Blob> {
+  if (__CLOUD__) { const a = await backend!.handle('POST', path, body); if (a.text == null) throw new Error('The export failed'); return new Blob([a.text], { type: 'text/csv' }); }
   const r = await fetch('/api' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error('The export failed');
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: name });
+  return r.blob();
+}
+export const download = async (path: string, body: unknown, name: string) => saveFile(await exported(path, body), name);
+export function saveFile(b: Blob, name: string) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

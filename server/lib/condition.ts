@@ -93,27 +93,27 @@ export function readCondition(i: ConditionInput): Reading {
 }
 
 const WEIGHT = new Map(RULES.map((x) => [x.key, x.w]));
-function findSignals(text: string): Signal[] {
+function findSignals(text: string, around = 42): Signal[] {
   const out: Signal[] = [];
   for (const rule of RULES) {
     const m = rule.re.exec(text);
     if (!m) continue;
     if (rule.w < 0 && NEGATED.test(text.slice(Math.max(0, m.index - 26), m.index)) && !/^(no|missing|not|will not|does not)/i.test(m[0])) continue;
-    out.push({ key: rule.key, label: rule.label, group: rule.group, hit: snippet(text, m.index, m[0].length) });
+    out.push({ key: rule.key, label: rule.label, group: rule.group, hit: snippet(text, m.index, m[0].length, around) });
   }
   return out;
 }
 
 const CONTACT = /[^\s@]+@[^\s@]+|https?:\S+|(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]*\d{3}[-. ]*\d{4}/g;
-/** The shareable result of reading remarks: signals, any stated rent, and an alphabetical word list for filters. No contact details. */
+/** The shareable result of reading remarks: signals with a few words of context, any stated rent, and an alphabetical word list for filters. */
 export function condense(description: string): RemarksRead {
   const text = description.replace(CONTACT, ' ').replace(/\s+/g, ' ');
   const words = new Set((text.toLowerCase().match(/[a-z][a-z0-9'-]*[a-z0-9]|\d{1,4}(?![\d-])/g) ?? []).filter((w) => w.length > 1));
-  return { signals: findSignals(text), rent: statedRent(text), words: [...words].sort().join(' ') };
+  return { signals: findSignals(text, 14), rent: statedRent(text), words: [...words].sort().join(' ') };
 }
 
-function snippet(t: string, at: number, len: number): string {
-  const a = Math.max(0, at - 40), b = Math.min(t.length, at + len + 45);
+function snippet(t: string, at: number, len: number, around: number): string {
+  const a = Math.max(0, at - around), b = Math.min(t.length, at + len + around);
   return (a > 0 ? '…' : '') + t.slice(a, b).trim() + (b < t.length ? '…' : '');
 }
 

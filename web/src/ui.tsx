@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Property } from '../../shared/types.ts';
-import { api, day, short, STATUS, useApp, usd, type Row } from './lib.tsx';
+import { api, day, Link, short, STATUS, useApp, usd, type Row } from './lib.tsx';
 
 // ---------------------------------------------------------------- icons (24px stroke set)
 const PATHS: Record<string, string> = {
@@ -73,6 +73,14 @@ export function Modal({ title, onClose, children, wide, foot }: { title: string;
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="empty"><h2>{title}</h2>{children}</div>;
 export const Loading = ({ what }: { what: string }) => <p className="loading" role="status">Loading {what}…</p>;
 export const Problem = ({ msg, retry }: { msg: string; retry?: () => void }) => <div className="empty"><h2>That didn't load</h2><p>{msg}</p>{retry && <Btn onClick={retry}>Try again</Btn>}</div>;
+
+/** On GitHub Pages: says when the scraper doesn't have the latest searches and favorites. */
+export function CloudNote() {
+  const { boot, attempt, reload } = useApp(), c = boot.cloud;
+  if (!c || (c.connected && c.sent)) return null;
+  if (!c.connected) return <p className="note">Changes here filter the listings already published. To have your own areas and favorites scraped, <Link to="/settings#github">connect the site to GitHub</Link>. It takes about two minutes.</p>;
+  return <p className="note">{c.sendError ? `The scraper doesn't have your latest changes. ${c.sendError}` : 'Sending your changes to the scraper…'}{c.sendError && <> <Btn small onClick={async () => { await attempt(api('/cloud/send', {}), 'Sent'); reload(); }}>Try again</Btn></>}</p>;
+}
 
 // ---------------------------------------------------------------- property bits
 export const Score = ({ v, big }: { v: number | null | undefined; big?: boolean }) => { const s = v ?? 0; return <span className={`score s${s >= 65 ? 4 : s >= 45 ? 3 : s >= 25 ? 2 : 1}${big ? ' big' : ''}`} title={`Deal score ${s} of 100`}>{s}</span>; };

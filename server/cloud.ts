@@ -78,8 +78,12 @@ export async function publish(out: string, at: string, status: string, specs: Lo
   // An address nobody is selling is here only because it was typed in as a favorite.
   pub.exec("DELETE FROM properties WHERE status = 'not_listed' OR NOT EXISTS (SELECT 1 FROM listings l WHERE l.property_id = properties.id)");
   pub.prepare("DELETE FROM properties WHERE status IN ('off_market', 'sold') AND last_seen < ?").run(new Date(Date.now() - 400 * 86_400_000).toISOString());
-  const read = pub.prepare('UPDATE properties SET remarks = ? WHERE id = ?'), pics = pub.prepare('UPDATE properties SET photos = ? WHERE id = ?'), series = pub.prepare('UPDATE zip_market SET series = ? WHERE zip = ?');
-  for (const r of all('SELECT id, description FROM properties WHERE description IS NOT NULL')) read.run(JSON.stringify(condense(r.description)), r.id);
+  const read = pub.prepare('UPDATE properties SET remarks = ?, signals = ? WHERE id = ?'), pics = pub.prepare('UPDATE properties SET photos = ? WHERE id = ?'), series = pub.prepare('UPDATE zip_market SET series = ? WHERE zip = ?');
+  for (const r of all('SELECT id, description, signals FROM properties WHERE description IS NOT NULL')) {
+    const c = condense(r.description), said = new Map(c.signals.map((x) => [x.key, x.hit]));
+    // The working copy quotes more of the remarks beside each signal than should be public.
+    read.run(JSON.stringify(c), JSON.stringify(JSON.parse(r.signals).map((x: any) => ({ ...x, hit: said.get(x.key) ?? '' }))), r.id);
+  }
   for (const r of all('SELECT id, photos FROM properties WHERE json_array_length(photos) > 12')) pics.run(JSON.stringify(JSON.parse(r.photos).slice(0, 12)), r.id);
   pub.exec('UPDATE properties SET description = NULL');
   pub.exec("UPDATE runs SET label = 'All searches and favorites', matched = 0");
@@ -115,7 +119,7 @@ async function main(from: string, to: string) {
   say(last ? `Starting from ${last.homes} homes published ${last.at}` : 'Starting fresh');
 
   const { all, get } = await import('./lib/db.ts');
-  const { cleanUpRuns, startRun } = await import('./lib/runner.ts');
+  const { cleanUpRuns, runState, startRun } = await import('./lib/runner.ts');
   const { loadMarket, updateMarket, updateMortgage } = await import('./lib/market.ts');
   const { statesFor } = await import('./lib/geo.ts');
   cleanUpRuns();
@@ -126,7 +130,7 @@ async function main(from: string, to: string) {
   const have = new Set(all('SELECT DISTINCT state FROM zip_market').map((r) => r.state)), want = [...specs.flatMap(statesFor), ...plan.watch.map((w) => w.state)];
   await Promise.all([updateMortgage(), updateMarket(want.some((s) => s && !have.has(s)))]);
 
-  const beat = setInterval(() => say('Still scraping'), 5 * 60_000);
+  const beat = setInterval(() => { const r = runState(); if (r) say(`${r.phase}: ${r.steps.map((x) => `${x.source} ${x.done}/${x.total} ${x.status} ${x.found}`).join(', ')}${r.details.total ? `, pages opened ${r.details.done}/${r.details.total}` : ''}`); }, 2 * 60_000);
   await startRun({ trigger: process.env.HOUSESCOUT_TRIGGER === 'schedule' ? 'schedule' : 'manual' });
   clearInterval(beat);
   await updateMarket();
