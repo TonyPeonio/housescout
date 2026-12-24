@@ -1,0 +1,87 @@
+name: Scrape and publish
+
+on:
+  schedule: # UTC. GitHub often starts these 5 to 30 minutes late.
+    - cron: '23 14 * * *' # 6:23 AM Pacific in winter, 7:23 in summer
+    - cron: '23 1 * * *' # 5:23 PM Pacific in winter, 6:23 in summer
+  workflow_dispatch: # the "Run workflow" button, also pressed by the site's Scrape now
+  push: # code changes rebuild the site with the listings already on file
+    branches: [main]
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write # the "data" branch
+      actions: write # the last step
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: Get the last listings
+        run: bash cloud/restore.sh last
+      - name: Scrape
+        run: node --disable-warning=ExperimentalWarning server/cloud.ts last next
+        env:
+          HOUSESCOUT_DATA: work
+          HOUSESCOUT_TRIGGER: ${{ github.event_name }}
+          HOUSESCOUT_PLAN: ${{ secrets.HOUSESCOUT_PLAN }}
+      - name: Save the listings
+        working-directory: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # One commit, replaced each time, so the repository stays small.
+        run: |
+          git init -q -b data
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Listings, $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+      # GitHub pauses schedules in repositories that go quiet for 60 days. This keeps it on.
+      - name: Keep the schedule on
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/scrape.yml/enable"
+
+  site:
+    needs: scrape
+    if: ${{ !cancelled() && needs.scrape.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build
+        run: npm run build:pages
+        env:
+          VITE_REPO: ${{ github.repository }}
+          VITE_BASE: /${{ github.event.repository.name }}/
+      - name: Add the listings
+        run: bash cloud/restore.sh web/dist-pages/data
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: web/dist-pages }
+      - id: deploy
+        uses: actions/deploy-pages@v5

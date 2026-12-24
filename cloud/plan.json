@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "searches": [
+    {
+      "name": "Cleveland flips", "strategy": "flip", "active": true, "color": "#c2410c",
+      "criteria": { "locations": [{ "kind": "county", "name": "Cuyahoga", "state": "OH" }], "excludeLocations": [], "priceMax": 250000, "types": ["house", "multi"] },
+      "notify": { "newMatch": true, "priceDrop": true, "statusChange": false, "backOnMarket": true, "push": true }
+    },
+    {
+      "name": "Akron rentals", "strategy": "rent", "active": true, "color": "#1f5fbf",
+      "criteria": { "locations": [{ "kind": "county", "name": "Summit", "state": "OH" }], "excludeLocations": [], "priceMax": 180000, "types": ["house", "townhouse", "multi"], "capRateMin": 7 },
+      "notify": { "newMatch": true, "priceDrop": true, "statusChange": false, "backOnMarket": true, "push": true }
+    },
+    {
+      "name": "Foreclosures and auctions", "strategy": "either", "active": true, "color": "#0f766e",
+      "criteria": {
+        "locations": [
+          { "kind": "state", "state": "OH" }, { "kind": "state", "state": "PA" }, { "kind": "state", "state": "MI" }, { "kind": "state", "state": "IN" },
+          { "kind": "state", "state": "IL" }, { "kind": "state", "state": "GA" }, { "kind": "state", "state": "FL" }, { "kind": "state", "state": "TX" }
+        ],
+        "excludeLocations": [], "priceMax": 400000, "saleTypes": ["foreclosure", "bank_owned", "auction", "short_sale"]
+      },
+      "notify": { "newMatch": true, "priceDrop": true, "statusChange": false, "backOnMarket": true, "push": true }
+    }
+  ],
+  "watch": [],
+  "settings": {}
+}
