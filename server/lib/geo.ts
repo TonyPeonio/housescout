@@ -12,6 +12,8 @@ export interface ClArea { host: string; name: string; state: string; lat: number
 const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(new URL('../../assets/geo.json.gz', import.meta.url))).toString());
 const toPlace = (r: any[]): Place => ({ name: r[0], state: r[1], geoid: r[2], lat: r[3], lng: r[4], area: r[5] });
 export const places: Place[] = raw.places.map(toPlace);
+// The Census's formal names for cities everyone calls something shorter.
+for (const [formal, state, name] of [['Boise City', 'ID', 'Boise'], ['Urban Honolulu', 'HI', 'Honolulu'], ['Macon-Bibb County', 'GA', 'Macon'], ['Barnstable Town', 'MA', 'Barnstable']]) { const p = places.find((x) => x.name === formal && x.state === state); if (p) p.name = name; }
 export const counties: Place[] = raw.counties.map(toPlace);
 export const zips: Zip[] = raw.zips.map((r: any[]) => ({ zip: r[0], lat: r[1], lng: r[2], area: r[3], state: r[4], city: r[5], county: r[6], rank: r[7] }));
 export const clAreas: ClArea[] = raw.craigslist.map((r: any[]) => ({ host: r[0], name: r[1], state: r[2], lat: r[3], lng: r[4] }));
@@ -30,7 +32,7 @@ const stateCode = (s: string) => {
   if (STATES[u]) return u;
   return Object.entries(STATES).find(([, n]) => n.toUpperCase() === u)?.[0];
 };
-export const fold = (s: string) => s.toLowerCase().replace(/^st\.?\s/, 'saint ').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+export const fold = (s: string) => s.toLowerCase().replace(/\bst\.?\s/g, 'saint ').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 export const slug = (s: string) => s.toLowerCase().replace(/['’.]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const stripCounty = (s: string) => s.replace(/ (county|parish|borough|census area|municipality|planning region)$/i, '');
 
@@ -90,7 +92,7 @@ export function suggest(q: string, limit = 10): Suggestion[] {
   for (const p of places) {
     const f = fold(p.name);
     if (!f.startsWith(name) || !ok(p)) continue;
-    out.push({ label: `${p.name}, ${p.state}`, sub: 'City or town', spec: { kind: 'city', name: p.name, state: p.state }, lat: p.lat, lng: p.lng, rank: (f === name ? 0 : 6) + sizeRank(p) / 10000 });
+    out.push({ label: `${p.name}, ${p.state}`, sub: 'City or town', spec: { kind: 'city', name: p.name, state: p.state }, lat: p.lat, lng: p.lng, rank: (f === name || f === `${name} city` ? 0 : 6) + sizeRank(p) / 10000 });
   }
   for (const c of counties) {
     if (!fold(c.name).startsWith(name) || !ok(c)) continue;

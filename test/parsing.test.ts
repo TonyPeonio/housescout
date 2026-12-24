@@ -123,6 +123,9 @@ test('Craigslist posts, including condos posted as houses', () => {
 test('places: suggestions, circles, drawn areas and ZIP coverage', () => {
   assert.ok(suggest('lakewood oh').some((s) => s.spec.kind === 'city' && s.label.includes('Lakewood')));
   assert.equal((suggest('44107')[0].spec as any).zip, '44107');
+  for (const [typed, label] of [['Boise', 'Boise, ID'], ['Honolulu', 'Honolulu, HI'], ['Cleveland', 'Cleveland, OH'], ['Salt Lake', 'Salt Lake City, UT'], ['port st lucie', 'Port St. Lucie, FL']]) assert.equal(suggest(typed)[0].label, label);
+  assert.ok(zipsFor({ kind: 'city', name: 'Boise', state: 'ID' }).length >= 9);
+  assert.ok(zipsFor({ kind: 'city', name: 'Port St. Lucie', state: 'FL' }).length >= 5);
   const at = { lat: 41.48, lng: -81.8, zip: '44107', city: 'Lakewood', state: 'OH', county: 'Cuyahoga' };
   assert.ok(inLocation(at, { kind: 'zip', zip: '44107', state: 'OH' } as any));
   assert.ok(inLocation(at, { kind: 'state', state: 'OH' } as any) && !inLocation(at, { kind: 'state', state: 'PA' } as any));

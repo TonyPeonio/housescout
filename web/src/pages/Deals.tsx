@@ -27,14 +27,14 @@ export default function Deals({ query }: { query: URLSearchParams }) {
   // On a phone the filters cover everything, so they open only when asked for.
   const [phoneOpen, setPhoneOpen] = useState(false), open = phone ? phoneOpen : wantOpen, setOpen = phone ? setPhoneOpen : setWantOpen;
   const [count, setCount] = useState(last?.count ?? PAGE), [saving, setSaving] = useState(false), [hidden, setHidden] = useState(false);
-  const search = boot.searches.find((s) => s.id === sid);
+  const search = boot.searches.find((s) => s.id === sid), looking = !!boot.run && !(boot.cloud && boot.total);
 
   // Links such as /?zip=44107 or /?search=2 preset the page.
   useEffect(() => {
     const zip = query.get('zip'), s = boot.searches.find((x) => x.id === Number(query.get('search')));
     if (zip) { setSid(0); setC({ ...EMPTY, locations: [{ kind: 'zip', zip, state: query.get('state') ?? '' }] }); go('/', true); }
     else if (s) { setSid(s.id); setC(s.criteria); setUnseen(!!query.get('new')); go('/', true); }
-  }, [query.toString()]);
+  }, [query.toString(), boot.searches.length]); // a search saved a moment ago may not be on the list yet
 
   const dc = useDebounced(c, 300);
   const body = { criteria: dc, sort: sort.key, dir: sort.dir, unseen, showHidden: hidden, limit: count };
@@ -78,7 +78,8 @@ export default function Deals({ query }: { query: URLSearchParams }) {
         {failed ? <Problem msg={failed} retry={() => { live.reload(); pinsApi.reload(); }} />
           : view === 'map' ? (pinsApi.data ? <MapView pins={pinsApi.data.pins} c={dc} /> : <Loading what="the map" />)
           : !res ? <Loading what="homes" />
-          : !res.rows.length ? <Empty title={boot.run ? 'Still looking' : 'Nothing matches'}><p>{boot.run ? 'Homes appear here as each site is read.' : boot.total ? 'Loosen a filter, or widen the area. Deal-number filters hide homes whose value cannot be worked out.' : 'Run a scrape to bring in homes.'}</p>{!boot.run && (edited || unseen) && <Btn onClick={() => { setC(search?.criteria ?? EMPTY); setUnseen(false); }}>Reset filters</Btn>}</Empty>
+          : !res.rows.length && boot.cloud && search && !search.lastRunAt && boot.total ? <Empty title="Not scraped yet"><p>{boot.cloud.connected ? `The published listings don't cover this area yet. ${boot.run ? 'If the scrape running now started before you added it, the next one will read it.' : 'Press Scrape now, or wait for the next run.'}` : <>The published listings don't cover this area. <Link to="/settings#github">Connect the site to GitHub</Link> to have it scraped.</>}</p></Empty>
+          : !res.rows.length ? <Empty title={looking ? 'Still looking' : 'Nothing matches'}><p>{looking ? (boot.cloud ? 'The first scrape is running on GitHub. Homes show up here once it finishes, usually 15 to 40 minutes after it starts.' : 'Homes appear here as each site is read.') : boot.total ? 'Loosen a filter, or widen the area. Deal-number filters hide homes whose value cannot be worked out.' : 'Run a scrape to bring in homes.'}</p>{!looking && (edited || unseen) && <Btn onClick={() => { setC(search?.criteria ?? EMPTY); setUnseen(false); }}>Reset filters</Btn>}</Empty>
           : view === 'cards' ? <div className="cards">{res.rows.map((p) => <Card key={p.id} p={p} strategy={search?.strategy ?? 'either'} onGone={live.reload} />)}</div>
           : <Table rows={res.rows} sort={sort} setSort={setSort} />}
         {view !== 'map' && res && res.rows.length > 0 && <div className="more">{res.stats.total > res.rows.length && res.rows.length < 300 && <Btn onClick={() => setCount(count + PAGE)} disabled={live.loading}>{live.loading ? 'Loading…' : `Show ${Math.min(PAGE, res.stats.total - res.rows.length)} more`}</Btn>}<span>{num(res.rows.length)} of {num(res.stats.total)}{res.rows.length >= 300 && res.stats.total > 300 && '. Add a filter to narrow the rest, or export them all.'}</span>
