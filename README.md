@@ -4,14 +4,26 @@ Finds houses to flip or rent out. It reads for-sale, foreclosure and auction lis
 
 **Open it: https://tonypeonio.github.io/housescout/**
 
-## Setting it up for your own areas
+## Scraping your own areas
 
-The site starts with three example searches in Ohio and nearby states. You can filter those listings right away. To have your own areas and addresses scraped, connect the site to GitHub once:
+The site starts with three example searches in Ohio and nearby states. Change them, add your own and favorite some addresses, then press **Scrape now**. GitHub opens with your searches already filled in, encrypted. Press **Create** there and go back to the site to watch it run. That's all there is to set up.
 
-1. Open **Settings** on the site and follow the link to create a GitHub token. Limit it to this repository, with **Actions** and **Secrets** set to "Read and write".
-2. Paste it into the box on the same page.
+Only the owner of this repository, and people they add to it, can start a scrape. GitHub checks that when you press Create, so the site needs no password or token.
 
-After that, "Scrape now" works from the site, and every change to your searches, favorites and costs reaches the scraper by itself. Without a token, you can still start a scrape from the [Actions page](https://github.com/TonyPeonio/housescout/actions/workflows/scrape.yml) with "Run workflow".
+| | Reads | Takes |
+|---|---|---|
+| **Scrape now** | New listings, price changes near the top of each site, and every favorite | 3 to 5 minutes |
+| **Scheduled**, twice a day | Everything | 10 to 40 minutes |
+
+To start a full scrape yourself, open the [Actions page](https://github.com/TonyPeonio/housescout/actions/workflows/scrape.yml) and press "Run workflow". Scheduled scrapes use the searches you last sent with Scrape now.
+
+## Summary emails
+
+Turn on **Summary email** under Settings, Alerts. It covers changes to homes you watch, the best new homes for each search, price drops, and auctions in the next week. GitHub needs a mailbox to send it from, which you set up once:
+
+1. Make an app password for one of your mailboxes. For Gmail, [do it here](https://myaccount.google.com/apppasswords); 2-Step Verification has to be on.
+2. [Add two secrets](https://github.com/TonyPeonio/housescout/settings/secrets/actions/new) to this repository: `EMAIL_ADDRESS` with the mailbox's address, and `EMAIL_PASSWORD` with the app password. For a provider that isn't recognized, also add `EMAIL_HOST`, such as `smtp.example.com:587`.
+3. Press Scrape now.
 
 ## What is public and what isn't
 
@@ -23,7 +35,7 @@ GitHub Pages sites and this repository are public.
 | Which areas were scraped | Favorites, stages, notes and offers |
 | The code | Your costs, corrections and sold comps |
 
-Your side lives in your browser. It doesn't follow you to another device, and clearing site data erases it, so download a backup from **Settings** now and then. The scraper gets its copy as an encrypted repository secret. Listing remarks are read for scoring but not republished.
+Your side lives in your browser. It doesn't follow you to another device, and clearing site data erases it, so download a backup from **Settings** now and then. The scraper gets its copy through a GitHub issue, encrypted with a key that only the scraper can use. Listing remarks are read for scoring but not republished.
 
 ## When it scrapes
 
@@ -45,7 +57,7 @@ The scraper says who it is, follows each site's robots.txt, reads one page at a 
 
 ## Running it on your own computer
 
-This version keeps everything on your computer and adds email alerts, a schedule you can change in the app, single-home price checks and optional RentCast data. It only scrapes while it is running.
+This version keeps everything on your computer and adds a schedule you can change in the app, single-home price checks and optional RentCast data. It only scrapes while it is running.
 
 Install [Node.js](https://nodejs.org) 24 or newer, download this repository, and double-click `HouseScout.bat`. On Mac or Linux:
 
@@ -69,5 +81,8 @@ It only answers this computer. To open it to other devices on your network, set 
 | `web/src` | The site |
 | `web/src/cloud` | What lets the site run without a server on GitHub Pages |
 | `cloud/plan.json` | The starter searches |
+| `cloud/new-key.ts` | Makes the key that keeps your searches private |
+
+If you copy this repository, run `node cloud/new-key.ts | gh secret set HOUSESCOUT_KEY` once and commit `shared/key.ts`, so your copy has a key of its own.
 
 `npm test` runs the tests, `npm run typecheck` checks types, and `npm run build:pages` builds the hosted site.

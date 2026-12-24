@@ -11,7 +11,7 @@ export interface Settings {
   rehabRates: RehabRates;
   costBook: CostItem[];
   notify: {
-    email: { enabled: boolean; host: string; port: number; secure: boolean; user: string; pass: string; from: string; to: string };
+    email: { enabled: boolean; host: string; port: number; user: string; pass: string; from: string; to: string; /** Which scrapes send the summary. */ when: 'every' | 'scheduled' | 'daily' };
     ntfy: { enabled: boolean; server: string; topic: string };
     webhook: { enabled: boolean; url: string };
     onlyWhenNew: boolean;
@@ -24,12 +24,12 @@ export const DEFAULTS: Settings = {
   schedule: { enabled: true, times: ['06:30', '17:30'], days: [0, 1, 2, 3, 4, 5, 6], catchUp: true },
   sources: {},
   // compHeadroom: search up to 2.5x the max price so renovated neighbours are on file as comps.
-  scrape: { maxPages: 150, maxDetails: 200, maxMinutes: 25, compHeadroom: 2.5, staleDays: 8 },
+  scrape: { maxPages: 300, maxDetails: 200, maxMinutes: 25, compHeadroom: 2.5, staleDays: 8 },
   assumptions: DEFAULT_ASSUMPTIONS,
   rehabRates: DEFAULT_REHAB_RATES,
   costBook: DEFAULT_COST_BOOK,
   notify: {
-    email: { enabled: false, host: '', port: 587, secure: false, user: '', pass: '', from: '', to: '' },
+    email: { enabled: false, host: '', port: 587, user: '', pass: '', from: '', to: '', when: 'every' },
     ntfy: { enabled: false, server: 'https://ntfy.sh', topic: '' },
     webhook: { enabled: false, url: '' },
     onlyWhenNew: true,

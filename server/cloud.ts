@@ -5,18 +5,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { fingerprint, type Meta, type Plan, type Watched } from '../shared/plan.ts';
+import { fingerprint, type Live, type Meta, type Plan, type Watched } from '../shared/plan.ts';
+import { findSealed, unseal } from '../shared/seal.ts';
+import { beacon } from './beacon.ts';
 import type { LocationSpec } from '../shared/types.ts';
 
 const say = (s: string) => console.log(s);
 /** Ceilings a plan cannot raise, so one bad number cannot keep a machine busy or lean on a listing site. */
-const MOST = { maxPages: 150, maxDetails: 250, maxMinutes: 25, compHeadroom: 3, staleDays: 30 };
+const MOST = { maxPages: 300, maxDetails: 250, maxMinutes: 25, compHeadroom: 3, staleDays: 30 };
 
+/** The newest plan there is: the one in the issue that started this run, or else the one kept from last time. */
+export async function choosePlan(from: string, env: { HOUSESCOUT_ASK?: string; HOUSESCOUT_KEY?: string; HOUSESCOUT_PLAN?: string }): Promise<{ plan: Plan; sealed: string | null }> {
+  const kept = path.join(from, 'plan.sealed'), asked = findSealed(env.HOUSESCOUT_ASK), sealed = asked ?? (fs.existsSync(kept) ? findSealed(fs.readFileSync(kept, 'utf8')) : null);
+  const text = sealed && (await unseal(sealed, env.HOUSESCOUT_KEY ?? ''));
+  if (sealed && !text) throw new Error('The searches could not be opened. Reload the site and press "Scrape now" again. If that does not help, the HOUSESCOUT_KEY secret does not belong to shared/key.ts.');
+  // HOUSESCOUT_PLAN is how searches arrived before they were sent through issues.
+  return { plan: readPlan(text || env.HOUSESCOUT_PLAN, path.resolve(import.meta.dirname, '../cloud/plan.json')), sealed };
+}
 export function readPlan(text: string | undefined, fallback: string): Plan {
   if (!text?.trim()) return JSON.parse(fs.readFileSync(fallback, 'utf8'));
   let p: Plan;
   // The parser's own message would quote the plan into a public log.
-  try { p = JSON.parse(text); } catch { throw new Error('The saved plan is not readable. Open the site and press "Send my searches again" in Settings.'); }
+  try { p = JSON.parse(text); } catch { throw new Error('The saved plan is not readable. Open the site and press "Scrape now" to send it again.'); }
   if (p.v !== 1 || !Array.isArray(p.searches) || !Array.isArray(p.watch)) throw new Error('The saved plan is from a different version of the site.');
   return p;
 }
@@ -35,7 +45,7 @@ export async function applyPlan(plan: Plan, last: Meta | null) {
   for (const t of ['matches', 'alerts', 'searches', 'tracking', 'notes']) run(`DELETE FROM ${t}`);
   const s = plan.settings ?? {}, scrape: Record<string, number> = {};
   for (const [k, most] of Object.entries(MOST)) { const v = Number(s.scrape?.[k] ?? (DEFAULTS.scrape as any)[k]); scrape[k] = Math.max(1, Math.min(most, v || 1)); }
-  saveSettings({ ...DEFAULTS, ...(s.assumptions && { assumptions: s.assumptions }), ...(s.rehabRates && { rehabRates: s.rehabRates }), sources: s.sources ?? {}, favoriteDropPct: s.favoriteDropPct ?? 0, scrape, notify: { ...DEFAULTS.notify, ...s.notify } });
+  saveSettings({ ...DEFAULTS, ...(s.assumptions && { assumptions: s.assumptions }), ...(s.rehabRates && { rehabRates: s.rehabRates }), sources: s.sources ?? {}, favoriteDropPct: s.favoriteDropPct ?? 0, scrape, notify: { ...DEFAULTS.notify, ...s.notify, email: { ...DEFAULTS.notify.email, ...s.notify?.email } } });
   loadStore();
 
   const covered = new Set(last?.areas ?? []);
@@ -62,7 +72,7 @@ export async function applyPlan(plan: Plan, last: Meta | null) {
 }
 
 /** Writes the public copy: listings and market data, without searches, favorites, settings or anyone's prose. */
-export async function publish(out: string, at: string, status: string, specs: LocationSpec[]): Promise<Meta> {
+export async function publish(out: string, at: string, status: string, specs: LocationSpec[], extra: { plan?: string; email?: string; sealed?: string | null } = {}): Promise<Meta> {
   const { all, db, DATA_DIR } = await import('./lib/db.ts');
   const { condense } = await import('./lib/condition.ts');
   const { locationKey } = await import('./lib/geo.ts');
@@ -99,16 +109,21 @@ export async function publish(out: string, at: string, status: string, specs: Lo
   raw[18] = raw[19] = 1; // plain rollback journal: browsers cannot open a write-ahead one from memory
   const gz = zlib.gzipSync(raw, { level: 9 });
   const s = settings();
-  const meta: Meta = { at, status, homes, bytes: gz.length, areas: [...new Set(specs.map(locationKey))], numbers: fingerprint([s.assumptions, s.rehabRates]) };
+  const meta: Meta = { at, status, homes, bytes: gz.length, areas: [...new Set(specs.map(locationKey))], numbers: fingerprint([s.assumptions, s.rehabRates]), ...(extra.plan && { plan: extra.plan }), ...(extra.email && { email: extra.email }) };
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'housescout.db.gz'), gz);
   fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify(meta));
+  // Still sealed: the next scheduled scrape needs it, and this branch is public.
+  if (extra.sealed) fs.writeFileSync(path.join(out, 'plan.sealed'), extra.sealed);
   fs.rmSync(file, { force: true });
   return meta;
 }
 
 async function main(from: string, to: string) {
-  const plan = readPlan(process.env.HOUSESCOUT_PLAN, path.resolve(import.meta.dirname, '../cloud/plan.json'));
+  const { plan, sealed } = await choosePlan(from, process.env);
+  const event = process.env.HOUSESCOUT_TRIGGER, fast = event === 'issues', [owner, repo] = (process.env.GITHUB_REPOSITORY ?? 'owner/site').split('/');
+  process.env.HOUSESCOUT_SITE ??= `https://${owner.toLowerCase()}.github.io/${repo}`;
+  void beacon({ plan: plan.id ?? null });
   const dir = path.resolve(process.env.HOUSESCOUT_DATA ?? 'data'), state = path.join(from, 'housescout.db.gz');
   fs.mkdirSync(dir, { recursive: true });
   let last: Meta | null = null;
@@ -122,6 +137,7 @@ async function main(from: string, to: string) {
   const { cleanUpRuns, runState, startRun } = await import('./lib/runner.ts');
   const { loadMarket, updateMarket, updateMortgage } = await import('./lib/market.ts');
   const { statesFor } = await import('./lib/geo.ts');
+  const { lastSummary } = await import('./lib/summary.ts');
   cleanUpRuns();
   loadMarket();
   await applyPlan(plan, last);
@@ -130,15 +146,23 @@ async function main(from: string, to: string) {
   const have = new Set(all('SELECT DISTINCT state FROM zip_market').map((r) => r.state)), want = [...specs.flatMap(statesFor), ...plan.watch.map((w) => w.state)];
   await Promise.all([updateMortgage(), updateMarket(want.some((s) => s && !have.has(s)))]);
 
+  // Only counts go out: no areas, because a favorite's ZIP code can be one of them.
+  const tell = (): Partial<Live> => { const r = runState(); return r ? { phase: r.phase, pct: r.pct, left: r.left, found: r.found, added: r.added, changed: r.changed, details: { done: r.details.done, total: r.details.total }, steps: r.steps.map((s) => ({ source: s.source, name: s.name, status: s.status, done: s.done, total: s.total, found: s.found, added: s.added, changed: s.changed, pages: s.pages, ms: s.at ? Date.now() - s.at : s.ms })) } : {}; };
+  setTimeout(() => void beacon(tell()), 3000).unref();
+  const pulse = setInterval(() => void beacon(tell()), fast ? 15_000 : 45_000);
   const beat = setInterval(() => { const r = runState(); if (r) say(`${r.phase}: ${r.steps.map((x) => `${x.source} ${x.done}/${x.total} ${x.status} ${x.found}`).join(', ')}${r.details.total ? `, pages opened ${r.details.done}/${r.details.total}` : ''}`); }, 2 * 60_000);
-  await startRun({ trigger: process.env.HOUSESCOUT_TRIGGER === 'schedule' ? 'schedule' : 'manual' });
+  await startRun({ trigger: event === 'schedule' ? 'schedule' : 'manual', full: !fast });
   clearInterval(beat);
+  clearInterval(pulse);
+  void beacon({ phase: 'Saving the listings', pct: 98, left: 15 });
   await updateMarket();
 
   const r = get('SELECT * FROM runs ORDER BY id DESC LIMIT 1')!;
   for (const s of JSON.parse(r.steps)) say(`${s.name.padEnd(28)} ${s.status.padEnd(8)} ${String(s.found).padStart(6)} listings ${String(s.pages).padStart(4)} pages ${Math.round(s.ms / 1000)}s${/refused|asks bots/.test(s.notes.join()) ? '  (site refused)' : ''}`);
   if (!r.found) throw new Error('No site returned any listings, so the last published ones stay up.');
-  const meta = await publish(to, r.finished_at, r.status, specs);
+  const email = lastSummary();
+  if (email !== 'off') say(`Summary email: ${email}`);
+  const meta = await publish(to, r.finished_at, r.status, specs, { plan: plan.id, sealed, email: email === 'off' ? undefined : email });
   say(`Published ${meta.homes} homes, ${(meta.bytes / 1e6).toFixed(1)} MB. ${r.found} listings read, ${r.added} new homes, ${r.changed} changed, ${r.gone} gone.`);
 }
 

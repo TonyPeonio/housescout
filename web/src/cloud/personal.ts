@@ -151,12 +151,12 @@ export function rememberFacts(id: number, f: Row) {
 
 /** What the scraper needs to know, and no more. */
 export function plan(): Plan {
-  const s = settings();
+  const s = settings(), { enabled, to, when } = s.notify.email;
   return {
     v: 1,
     searches: listSearches().map(({ name, strategy, active, color, criteria, notify }) => ({ name, strategy, active, color, criteria, notify })),
     watch: [...props().values()].filter((p) => p.favorite || p.stage).map((p) => ({ key: '', address: p.address, unit: p.unit, city: p.city, state: p.state, zip: p.zip, favorite: p.favorite, stage: p.stage, targetPrice: p.targetPrice })),
-    settings: { sources: s.sources, favoriteDropPct: s.favoriteDropPct, assumptions: s.assumptions, rehabRates: s.rehabRates, scrape: s.scrape, notify: { ntfy: s.notify.ntfy, webhook: s.notify.webhook, onlyWhenNew: s.notify.onlyWhenNew } },
+    settings: { sources: s.sources, favoriteDropPct: s.favoriteDropPct, assumptions: s.assumptions, rehabRates: s.rehabRates, scrape: s.scrape, notify: { ntfy: s.notify.ntfy, webhook: s.notify.webhook, ...(enabled && { email: { enabled, to, when } }), onlyWhenNew: s.notify.onlyWhenNew } },
   };
 }
 export { KEY };

@@ -1,21 +1,28 @@
-// Settings that only exist on GitHub Pages: the connection to the scraper, and backing up what this browser holds.
-import { useRef, useState } from 'react';
+// Settings that only exist on GitHub Pages: how scraping works there, the mailbox for emails, and backing up what this browser holds.
+import { useRef } from 'react';
 import { TIMES_UTC } from '../../../shared/plan.ts';
 import { ago, api, clock, saveFile, soon, useApp } from '../lib.tsx';
-import { Btn, CloudNote, Text } from '../ui.tsx';
+import { Ask, Btn, CloudNote } from '../ui.tsx';
 
-export function Connect() {
-  const { boot, attempt, reload } = useApp(), c = boot.cloud!, [token, setToken] = useState(''), [busy, setBusy] = useState(false), owner = c.repo.split('/')[0], name = c.repo.split('/')[1];
-  const make = `https://github.com/settings/personal-access-tokens/new?name=HouseScout&description=${encodeURIComponent('Lets the HouseScout site start scrapes and send its searches')}&target_name=${owner}&expires_in=366&actions=write&secrets=write`;
-  const connect = async () => { setBusy(true); if (await attempt(api('/cloud/connect', { token }), 'Connected. The scraper has your searches and favorites.')) setToken(''); setBusy(false); reload(); };
-  return <section className="panel setsec" id="github"><h2>Scraping on GitHub</h2>
-    <p className="sub">GitHub scrapes every day around {TIMES_UTC.map((t) => new Date(`${new Date().toISOString().slice(0, 10)}T${t}:00Z`)).sort((a, b) => a.getHours() - b.getHours()).map((d) => clock(d.toISOString())).join(' and ')}, whether or not your computer is on. {boot.nextRun && `Next run ${soon(boot.nextRun)}.`} It often starts a few minutes late.{c.at && ` These listings are from ${ago(c.at)}.`}</p>
-    {c.connected ? <><p><b>Connected to {c.repo}.</b> Changes to your searches, favorites and costs are sent on their own a few seconds after you make them.</p><CloudNote />
-      <div className="acts"><Btn small onClick={async () => { await attempt(api('/cloud/send', {}), 'Sent'); reload(); }}>Send my searches again</Btn><Btn small onClick={async () => { await attempt(api('/cloud/disconnect', {}), 'Disconnected. The token is gone from this browser; delete it on GitHub too if you no longer need it.'); reload(); }}>Disconnect this browser</Btn></div></>
-      : <><p>Until it's connected, GitHub scrapes the starter areas. Connecting lets this site send your own searches and favorites, and start a scrape with one press.</p>
-        <ol className="steps-list"><li><a href={make} target="_blank" rel="noreferrer">Create a token on GitHub</a>. Under Repository access, choose "Only select repositories" and pick <b>{name}</b>. Under Permissions, <b>Actions</b> and <b>Secrets</b> should both say "Read and write".</li><li>Press Generate token, copy it, and paste it here.</li></ol>
-        <form className="connect" onSubmit={(e) => { e.preventDefault(); void connect(); }}><Text label="GitHub token" type="password" value={token} placeholder="github_pat_" onChange={setToken} sub="Kept in this browser and sent only to GitHub. Don't do this on a shared computer." /><Btn kind="main" type="submit" disabled={busy || !token.trim()}>{busy ? 'Checking…' : 'Connect'}</Btn></form></>}
-    <p className="sub">The repository and this site are public. Anyone can see the homes and the areas that were scraped. Your searches, favorites, notes, offers and costs are not published: they stay in this browser, and the copy the scraper needs is encrypted.</p></section>;
+export function Scraper() {
+  const { boot } = useApp(), c = boot.cloud!, times = TIMES_UTC.map((t) => new Date(`${new Date().toISOString().slice(0, 10)}T${t}:00Z`)).sort((a, b) => a.getHours() - b.getHours()).map((d) => clock(d.toISOString())).join(' and ');
+  return <section className="panel setsec" id="github"><h2>Scraping</h2>
+    <p><b>On its own:</b> GitHub reads everything each day around {times}, whether or not your computer is on. {boot.nextRun && `Next run ${soon(boot.nextRun)}.`} It often starts a few minutes late.{c.at && ` These listings are from ${ago(c.at)}.`}</p>
+    <p><b>When you ask:</b> Scrape now looks for what's new and checks your favorites. It opens GitHub with your searches filled in. Press Create there, then come back here to watch it run. You need to be signed in to GitHub as {c.repo.split('/')[0]}, so nobody else can start one.</p>
+    <CloudNote />
+    {!boot.run && c.plan === 'has' && <div className="acts"><Ask /></div>}
+    <p className="sub">This site and its repository are public. Anyone can see the homes and the areas that were scraped. Your searches, favorites, notes, offers and costs stay in this browser, and the copy the scraper gets is encrypted.</p></section>;
+}
+
+const MAIL: Record<string, string> = { sent: 'The last scrape sent one.', 'nothing new': 'The last scrape found nothing new, so it sent no email.', 'no mailbox': 'The last scrape could not send one, because GitHub has no mailbox to send from yet.', refused: 'The mail server refused the address and app password saved on GitHub. Check both.', failed: 'The last email could not be sent. The log of the last run on GitHub says why.' };
+export function Mailbox() {
+  const { boot } = useApp(), c = boot.cloud!, add = `${c.secrets}/new`, ok = c.email === 'sent' || c.email === 'nothing new' || c.email === 'not due';
+  return <>{c.email && MAIL[c.email] && <p className={ok ? 'sub' : 'note'}>{MAIL[c.email]}</p>}
+    <details className="part" open={!ok}><summary><span>Set up the mailbox it comes from (once)</span></summary><div className="part-in"><ol className="steps-list">
+      <li>Make an app password for one of your mailboxes. For Gmail, <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">do it here</a>; 2-Step Verification has to be on.</li>
+      <li>On GitHub, <a href={add} target="_blank" rel="noreferrer">add a secret</a> named <code>EMAIL_ADDRESS</code> with that mailbox's address, and <a href={add} target="_blank" rel="noreferrer">another</a> named <code>EMAIL_PASSWORD</code> with the app password.</li>
+      <li>Press Scrape now.</li></ol>
+      <p className="sub">The password goes straight to GitHub, and this site never sees it. Gmail, Yahoo, AOL, iCloud, Fastmail, Zoho and GMX work as they are. For others, also add <code>EMAIL_HOST</code>, such as smtp.example.com:587.</p></div></details></>;
 }
 
 export function Keep() {

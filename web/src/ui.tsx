@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Property } from '../../shared/types.ts';
-import { api, day, Link, short, STATUS, useApp, usd, type Row } from './lib.tsx';
+import { api, day, Link, short, STATUS, useApp, usd, type Row, type RunState } from './lib.tsx';
 
 // ---------------------------------------------------------------- icons (24px stroke set)
 const PATHS: Record<string, string> = {
@@ -74,12 +74,29 @@ export const Empty = ({ title, children }: { title: string; children?: ReactNode
 export const Loading = ({ what }: { what: string }) => <p className="loading" role="status">Loading {what}…</p>;
 export const Problem = ({ msg, retry }: { msg: string; retry?: () => void }) => <div className="empty"><h2>That didn't load</h2><p>{msg}</p>{retry && <Btn onClick={retry}>Try again</Btn>}</div>;
 
-/** On GitHub Pages: says when the scraper doesn't have the latest searches and favorites. */
-export function CloudNote() {
-  const { boot, attempt, reload } = useApp(), c = boot.cloud;
-  if (!c || (c.connected && c.sent)) return null;
-  if (!c.connected) return <p className="note">Changes here filter the listings already published. To have your own areas and favorites scraped, <Link to="/settings#github">connect the site to GitHub</Link>. It takes about two minutes.</p>;
-  return <p className="note">{c.sendError ? `The scraper doesn't have your latest changes. ${c.sendError}` : 'Sending your changes to the scraper…'}{c.sendError && <> <Btn small onClick={async () => { await attempt(api('/cloud/send', {}), 'Sent'); reload(); }}>Try again</Btn></>}</p>;
+/** On GitHub Pages: opens GitHub with everything filled in. Pressing Create there starts the scrape. */
+export function Ask({ small }: { small?: boolean }) {
+  const { boot, toast } = useApp(), c = boot.cloud!;
+  const go = () => { if (c.paste) navigator.clipboard.writeText(c.paste).then(() => toast('Copied. Paste it into the box on GitHub, then press Create.'), () => toast('Your browser blocked the copy. Remove some drawn areas or old favorites and try again.', 'bad')); void api('/cloud/asked', {}); };
+  return <a className={`btn main${small ? ' small' : ''}`} href={c.link} target="_blank" rel="noreferrer" onClick={go}><Icon n="refresh" size={small ? 15 : 17} />Scrape now</a>;
+}
+/** On GitHub Pages: says when the scraper doesn't have the latest searches and favorites. `bare` where Scrape now is already close by. */
+export function CloudNote({ bare }: { bare?: boolean }) {
+  const { boot } = useApp(), c = boot.cloud;
+  if (!c || c.plan === 'has') return null;
+  if (c.plan === 'asked') return <p className="note">Waiting for GitHub to start. If you haven't yet, press Create on the page that opened.</p>;
+  if (boot.run) return <p className="note">The scrape running now doesn't have your latest changes. Press Scrape now again when it's done.</p>;
+  return <p className="note withbtn"><span>{c.plan === 'changed' ? "The scraper doesn't have your latest changes yet. Scrape now sends them." : "Changes here filter the listings already published. To have your own areas and favorites scraped, press Scrape now. This browser's searches then replace the ones the scraper uses."}</span>{!bare && <Ask small />}</p>;
+}
+/** How far along a scrape is. Updates from GitHub are 20 seconds apart, so it keeps moving at the expected pace in between. */
+export function RunBar({ run }: { run: RunState }) {
+  const [, tick] = useState(0), r = useRef({ id: -1, pct: 0, left: null as number | null, at: 0, shown: 0 }), s = r.current;
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  if (s.id !== run.id) Object.assign(s, { id: run.id, shown: 0, pct: -1 });
+  if (s.pct !== run.pct || s.left !== run.left) Object.assign(s, { pct: run.pct, left: run.left, at: Date.now() });
+  const past = (Date.now() - s.at) / 1000, left = run.left == null ? null : Math.max(0, run.left - past);
+  s.shown = Math.max(s.shown, Math.min(99, run.pct + (run.left ? (100 - run.pct) * Math.min(0.9, past / run.left) : 0)));
+  return <><progress max={100} value={s.shown} aria-label="Scrape progress" /><small>{Math.floor(s.shown)}%{left == null ? '' : left < 50 ? ', less than a minute left' : `, about ${Math.round(left / 60)} min left`}</small></>;
 }
 
 // ---------------------------------------------------------------- property bits

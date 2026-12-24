@@ -3,6 +3,7 @@ import * as cheerio from 'cheerio';
 import { fetchJson, fetchText, HttpError } from '../lib/http.ts';
 import { stateBounds, STATES, statesFor } from '../lib/geo.ts';
 import { num, pos, propType, splitUnit, text, tidyCase, type RawListing } from '../lib/normalize.ts';
+import { get } from '../lib/db.ts';
 import type { LocationSpec, SaleType } from '../../shared/types.ts';
 import type { Source, SweepEnd } from './types.ts';
 
@@ -91,10 +92,18 @@ export const homesteps: Source = {
   async *sweep(t, ctx): AsyncGenerator<RawListing[], SweepEnd> {
     const state = stateOf(t.spec);
     const rows = parseHomeStepsList(await fetchText(`${HS}/listing/search?search=${encodeURIComponent(STATES[state])}`, { signal: ctx.signal }), state);
-    ctx.page();
+    const old = new Date(Date.now() - 21 * 86_400_000).toISOString(), known: RawListing[] = [], unread: typeof rows = [];
+    // The results page confirms homes already on file. Only new, repriced or long unread ones are opened.
     for (const r of rows) {
+      const k = get<any>('SELECT l.price, p.detail_at, p.address, p.unit, p.city, p.state, p.zip, p.type FROM listings l JOIN properties p ON p.id = l.property_id WHERE l.source = ? AND l.source_id = ?', 'homesteps', r.id);
+      if (k && k.price === r.price && k.detail_at > old) known.push({ source: 'homesteps', sourceId: r.id, url: r.url, address: k.address, unit: k.unit, city: k.city, state: k.state, zip: k.zip, lat: r.lat, lng: r.lng, type: k.type, price: r.price, saleType: 'bank_owned', status: /pending|contract/i.test(r.status) ? 'pending' : 'active' });
+      else unread.push(r);
+    }
+    ctx.page(1 + unread.length);
+    yield known;
+    for (const r of unread) {
       const d = await this.detail!(r.url, ctx.signal);
-      ctx.page();
+      ctx.page(1 + unread.length);
       if (d) yield [{ ...d, lat: r.lat, lng: r.lng, price: r.price ?? d.price, status: /pending|contract/i.test(r.status) ? 'pending' : 'active' }];
     }
     return { complete: true };
@@ -132,7 +141,7 @@ export const vrm: Source = {
   async *sweep(t, ctx): AsyncGenerator<RawListing[], SweepEnd> {
     for (let page = 1; page <= Math.min(ctx.maxPages, 60); page++) {
       const { rows, total } = parseVrm(await fetchText(`${VRM}/Properties-For-Sale?currentpage=${page}&state=${stateOf(t.spec)}`, { signal: ctx.signal }));
-      ctx.page();
+      ctx.page(Math.ceil(total / 16));
       yield rows.filter((r) => r.state === stateOf(t.spec));
       if (!rows.length || page * 16 >= total) return { complete: true };
     }
@@ -188,8 +197,8 @@ export const xome: Source = {
       let html: string;
       try { html = await fetchText(`${XOME}/auctions/${st}${page > 1 ? `?page=${page}` : ''}`, { signal: ctx.signal }); }
       catch (e) { if (page === 1 && e instanceof HttpError && e.status === 404) return { complete: true, note: 'No auctions in this state' }; throw e; }
-      ctx.page();
       const { rows, pages } = parseXome(html);
+      ctx.page(pages);
       yield rows.filter((r) => r.state === stateOf(t.spec));
       any ||= rows.length > 0; // the last page is sometimes empty
       if (page >= pages) return { complete: any };
@@ -226,7 +235,7 @@ export const hubzu: Source = {
   async *sweep(t, ctx): AsyncGenerator<RawListing[], SweepEnd> {
     for (let page = 1; page <= Math.min(ctx.maxPages, 60); page++) {
       const { rows, total, per } = parseHubzu(await fetchJson(`${HZ}/api/portal/auctions?&state=${stateOf(t.spec)}&sort=MostPopular&pageNumber=${page}`, { signal: ctx.signal }));
-      ctx.page();
+      ctx.page(Math.ceil(total / per));
       yield rows.filter((r) => r.state === stateOf(t.spec));
       if (page * per >= total) return { complete: true };
     }

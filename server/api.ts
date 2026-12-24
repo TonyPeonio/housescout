@@ -5,6 +5,7 @@ import type { Criteria, Property } from '../shared/types.ts';
 import { suggestPlan } from '../shared/rehab.ts';
 import { analyze, assumptionsFor, buildIndex, findComps } from './lib/analyze.ts';
 import { deliver, unread } from './lib/alerts.ts';
+import { preview, testSummary } from './lib/summary.ts';
 import { emit, subscribe } from './lib/bus.ts';
 import { RULES } from './lib/condition.ts';
 import { all, DATA_DIR, db, get, now, run } from './lib/db.ts';
@@ -128,7 +129,7 @@ api.post('/searches/preview', h((req) => ({ count: matching(asCriteria(req.body.
 
 // ---------------------------------------------------------------- runs
 api.get('/runs', h(() => all('SELECT * FROM runs ORDER BY id DESC LIMIT 60').map((r) => ({ ...r, steps: JSON.parse(r.steps) }))));
-api.post('/runs', h((req) => { const { searchId, sources } = req.body ?? {}; if (!withCounts().some((s) => (searchId ? s.id === searchId : s.active)) && ![...props().values()].some((p) => p.favorite)) throw new UserError('Create a search or add a favorite first, so there is something to look for'); void startRun({ trigger: 'manual', searchId, sources }); }));
+api.post('/runs', h((req) => { const { searchId, sources, full } = req.body ?? {}; if (!withCounts().some((s) => (searchId ? s.id === searchId : s.active)) && ![...props().values()].some((p) => p.favorite)) throw new UserError('Create a search or add a favorite first, so there is something to look for'); void startRun({ trigger: 'manual', searchId, sources, full }); }));
 api.post('/runs/cancel', h(() => cancelRun()));
 
 // ---------------------------------------------------------------- alerts
@@ -160,7 +161,8 @@ api.put('/settings', h(async (req) => {
   changed('settings');
   return { settings: publicSettings(), nextRun: nextRun() };
 }));
-api.post('/settings/test', h(async (req) => { const [r] = await deliver('HouseScout test', [{ title: 'It works', body: 'Alerts from HouseScout will arrive here.' }], String(req.body.channel)); if (!r?.ok) throw new UserError(r?.error ?? 'Nothing was sent'); }));
+api.get('/summary', h(() => { const { subject, html, empty } = preview(); return { subject, html, empty }; }));
+api.post('/settings/test', h(async (req) => { if (req.body.channel === 'email') { try { return await testSummary(); } catch (e) { throw new UserError((e as Error).message); } } const [r] = await deliver('HouseScout test', [{ title: 'It works', body: 'Alerts from HouseScout will arrive here.' }], String(req.body.channel)); if (!r?.ok) throw new UserError(r?.error ?? 'Nothing was sent'); }));
 
 // ---------------------------------------------------------------- files
 api.post('/export', h((req, res) => {

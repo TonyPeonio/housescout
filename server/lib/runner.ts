@@ -1,7 +1,7 @@
 // Plans and carries out scrapes: which sites, which areas, what to open in detail, and what to report afterwards.
 import type { Criteria, LocationSpec, Property, PropType, SavedSearch } from '../../shared/types.ts';
 import { SOURCES, sourceById } from '../sources/index.ts';
-import type { Source, Target } from '../sources/types.ts';
+import type { Source, SweepEnd, Target } from '../sources/types.ts';
 import { analyze } from './analyze.ts';
 import { buildAlerts, deliver, storeAlerts } from './alerts.ts';
 import { emit } from './bus.ts';
@@ -9,19 +9,26 @@ import { all, get, now, run, tx } from './db.ts';
 import { boundary, inLocation } from './geo.ts';
 import { ingest, retire, retireStale, type Change } from './ingest.ts';
 import { matchesBasics } from './match.ts';
+import type { RawListing } from './normalize.ts';
 import { updateMarket, updateMortgage } from './market.ts';
 import { getSearch, listSearches, updateMatches } from './searches.ts';
+import { progress } from './progress.ts';
 import { kv, settings } from './settings.ts';
 import { props, refresh } from './store.ts';
+import { sendSummary } from './summary.ts';
 
-export interface Step { source: string; name: string; status: 'waiting' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'; area: string; done: number; total: number; found: number; added: number; changed: number; pages: number; notes: string[]; ms: number }
-export interface RunState { id: number; trigger: string; label: string; startedAt: string; phase: string; steps: Step[]; found: number; added: number; changed: number; gone: number; matched: number; details: { done: number; total: number } }
-export interface RunRequest { trigger: 'schedule' | 'manual' | 'catch-up' | 'favorite'; searchId?: number; sources?: string[]; spec?: LocationSpec; label?: string }
+export interface Step { source: string; name: string; status: 'waiting' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'; area: string; done: number; total: number; found: number; added: number; changed: number; pages: number; notes: string[]; ms: number; /** While running: when it started, and how much of the current area is read. */ at?: number; part?: number }
+export interface RunState { id: number; trigger: string; label: string; startedAt: string; phase: string; steps: Step[]; found: number; added: number; changed: number; gone: number; matched: number; details: { done: number; total: number; most: number }; fast: boolean; budget: number; pct: number }
+export interface RunRequest { trigger: 'schedule' | 'manual' | 'catch-up' | 'favorite'; searchId?: number; sources?: string[]; spec?: LocationSpec; label?: string; /** Read everything, even though someone is waiting. */ full?: boolean }
+
+/** Limits for a scrape someone is waiting on. New homes and favorites come first; the scheduled runs do the rest. */
+const FAST = { siteMs: 90_000, details: 20, quietPages: 2, areaMs: 8_000 };
+const SLOW = new Set(SOURCES.filter((s) => s.slow).map((s) => s.id));
 
 let current: { state: RunState; abort: AbortController } | null = null;
 const queue: { req: RunRequest; resolve: (id: number | null) => void }[] = [];
 
-export const runState = () => (current ? { ...current.state, queued: queue.length } : null);
+export const runState = () => (current ? { ...current.state, queued: queue.length, ...progress(current.state, SLOW) } : null);
 export const cancelRun = () => { queue.splice(0).forEach((q) => q.resolve(null)); current?.abort.abort(new Error('Stopped')); };
 export const enabledSources = () => SOURCES.filter((s) => settings().sources[s.id] !== false);
 
@@ -68,7 +75,7 @@ export function plan(searches: SavedSearch[], sources: Source[], extra: Location
 }
 
 async function execute(req: RunRequest): Promise<number> {
-  const startedAt = now(), abort = new AbortController();
+  const startedAt = now(), abort = new AbortController(), fast = req.trigger === 'manual' && !req.full && !req.sources;
   const only = req.searchId ? getSearch(req.searchId) : null;
   const searches = req.spec ? [] : only ? [only] : listSearches().filter((s) => s.active);
   const favs = [...props().values()].filter((p) => p.favorite || p.stage);
@@ -76,12 +83,14 @@ async function execute(req: RunRequest): Promise<number> {
   const favZips: LocationSpec[] = req.spec || only ? [] : [...new Map(favs.filter((p) => p.zip && p.state && !searches.some((s) => s.criteria.locations.some((l) => l.kind !== 'state' && inLocation(p, l)))).map((p) => [p.zip, { kind: 'zip', zip: p.zip, state: p.state } as LocationSpec])).values()];
   const label = req.label ?? (only ? only.name : 'All searches and favorites');
   const id = Number(run('INSERT INTO runs(trigger, label, started_at, status) VALUES (?,?,?,?)', req.trigger, label, startedAt, 'running').lastInsertRowid);
-  const state: RunState = { id, trigger: req.trigger, label, startedAt, phase: 'Planning', steps: [], found: 0, added: 0, changed: 0, gone: 0, matched: 0, details: { done: 0, total: 0 } };
+  const state: RunState = { id, trigger: req.trigger, label, startedAt, phase: 'Planning', steps: [], found: 0, added: 0, changed: 0, gone: 0, matched: 0, details: { done: 0, total: 0, most: req.trigger === 'favorite' ? 0 : fast ? FAST.details : settings().scrape.maxDetails }, fast, budget: fast ? FAST.siteMs : settings().scrape.maxMinutes * 60_000, pct: 0 };
   current = { state, abort };
   push(true);
 
   let sources = enabledSources().filter((s) => !req.sources || req.sources.includes(s.id));
   if (req.trigger === 'favorite') sources = sources.filter((s) => s.kind === 'mls');
+  // The slowest site mostly repeats another one, so nobody should have to wait for it.
+  if (fast && sources.some((s) => !s.slow && s.kind === 'mls')) sources = sources.filter((s) => !s.slow);
   const changes: Change[] = [], touched = new Set<number>();
   let status = 'done';
   try {
@@ -100,13 +109,14 @@ async function execute(req: RunRequest): Promise<number> {
     abort.signal.throwIfAborted();
 
     if (req.trigger !== 'favorite') {
+      if (fast) await verifyWatched(startedAt, abort.signal, changes, touched);
       state.phase = 'Opening listing pages';
       await enrich(searches, state, abort.signal, changes, touched);
       state.phase = 'Finishing the slower sites';
       push(true);
       await slow;
       abort.signal.throwIfAborted();
-      await verifyWatched(startedAt, abort.signal, changes, touched);
+      if (!fast) await verifyWatched(startedAt, abort.signal, changes, touched);
     }
     await slow;
     abort.signal.throwIfAborted();
@@ -134,6 +144,7 @@ async function execute(req: RunRequest): Promise<number> {
 
   const failed = state.steps.filter((s) => s.status === 'failed').length;
   if (status === 'done' && failed) status = failed === state.steps.filter((s) => s.status !== 'skipped').length ? 'failed' : 'partial';
+  for (const s of state.steps) { delete s.at; delete s.part; }
   run('UPDATE runs SET finished_at = ?, status = ?, found = ?, added = ?, changed = ?, gone = ?, matched = ?, steps = ? WHERE id = ?', now(), status, state.found, state.added, state.changed, state.gone, state.matched, JSON.stringify(state.steps), id);
   run('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT 300)');
   emit('data', { reason: 'run' });
@@ -142,68 +153,97 @@ async function execute(req: RunRequest): Promise<number> {
   const toSend = alerts.filter((a) => a.push);
   if (toSend.length || (!settings().notify.onlyWhenNew && req.trigger === 'schedule'))
     void deliver(toSend.length ? `HouseScout: ${toSend.length} update${toSend.length === 1 ? '' : 's'}` : 'HouseScout: nothing new this run', toSend.length ? toSend : [{ title: 'No changes', body: `${state.found} listings checked` }]);
+  if (status !== 'failed' && req.trigger !== 'favorite') await sendSummary(req.trigger === 'manual' ? 'manual' : 'schedule', startedAt);
   return id;
 }
 
 async function sweepSource(src: Source, targets: Target[], step: Step, state: RunState, signal: AbortSignal, changes: Change[], touched: Set<number>) {
   if (!targets.length) return;
-  const t0 = Date.now(), pages = settings().scrape.maxPages, budget = settings().scrape.maxMinutes * 60_000;
+  const t0 = Date.now(), pages = settings().scrape.maxPages, { budget, fast } = state, room = () => budget - (Date.now() - t0);
+  step.at = t0;
   // Areas read longest ago go first, so a slow site works its way round over several runs.
   const seenAt = kv.get<Record<string, string>>(`swept.${src.id}`) ?? {}, mine = new Set<number>();
   targets = [...targets].sort((a, b) => (seenAt[a.scope] ?? '').localeCompare(seenAt[b.scope] ?? ''));
   step.status = 'running';
   let failures = 0, partial = false;
   const note = (s: string) => { if (step.notes.length < 6 && !step.notes.includes(s)) step.notes.push(s); };
-  for (const t of targets) {
-    if (signal.aborted) break;
-    if (step.done && (Date.now() - t0 > budget || step.pages >= pages)) { partial = true; note(`Reached the ${step.pages >= pages ? 'page' : 'time'} limit. ${targets.length - step.done} area${targets.length - step.done === 1 ? '' : 's'} go first next run.`); break; }
+
+  interface Job { t: Target; began: string; it: AsyncGenerator<RawListing[], SweepEnd>; read: number; quiet: number }
+  const cut: Job[] = [];
+  /** Reads an area until it ends, holds nothing new, or its share of the time is up. */
+  const work = async (j: Job, until: number) => {
+    const { t, began } = j;
     step.area = t.label;
-    const began = now();
     try {
-      const it = src.sweep(t, { signal, maxPages: Math.max(1, pages - step.pages), page: () => { step.pages++; push(); } });
-      let r = await it.next();
-      while (!r.done) {
-        const batch = r.value;
+      for (;;) {
+        const r = await j.it.next();
+        if (r.done) {
+          if (r.value.note) note(r.value.note);
+          if (!r.value.complete) partial = true;
+          else {
+            // A price band or type filter hides listings without them having gone anywhere, so skip those.
+            const gone = tx(() => retire(src.id, t.scope, began, (l) => (t.priceMax && l.price > t.priceMax) || (t.priceMin && l.price < t.priceMin) || (!!t.types && !t.types.includes(get('SELECT type FROM properties WHERE id = ?', l.property_id)?.type))));
+            changes.push(...gone);
+            gone.forEach((c) => touched.add(c.propertyId));
+          }
+          break;
+        }
+        let news = 0;
         tx(() => {
-          for (const l of batch) {
+          for (const l of r.value) {
             const res = ingest(l, t.scope);
             touched.add(res.id);
             mine.add(res.id);
             changes.push(...res.changes);
+            news += res.changes.length;
             step.found++; state.found++;
             if (res.changes.some((c) => c.type === 'new')) { step.added++; state.added++; } else if (res.changes.length) { step.changed++; state.changed++; }
           }
         });
         push();
-        r = await it.next();
+        j.quiet = news || !r.value.length ? 0 : j.quiet + 1;
+        if (fast && src.newestFirst && j.quiet >= FAST.quietPages) { note('Stopped at homes already on file.'); await j.it.return({ complete: false }); break; }
+        if (Date.now() > until) { cut.push(j); break; }
       }
-      if (r.value.note) note(r.value.note);
       seenAt[t.scope] = began;
-      if (!r.value.complete) partial = true;
-      else {
-        // A price band or type filter hides listings without them having gone anywhere, so skip those.
-        const gone = tx(() => retire(src.id, t.scope, began, (l) => (t.priceMax && l.price > t.priceMax) || (t.priceMin && l.price < t.priceMin) || (!!t.types && !t.types.includes(get('SELECT type FROM properties WHERE id = ?', l.property_id)?.type))));
-        changes.push(...gone);
-        gone.forEach((c) => touched.add(c.propertyId));
-      }
       failures = 0;
     } catch (e) {
-      if (signal.aborted) break;
+      if (signal.aborted) return;
       note(`${t.label}: ${(e as Error).message}`);
       failures++;
       partial = true;
       // A site that keeps refusing gets left alone until the next run.
-      if (failures >= 3 || targets.length === 1) { step.status = 'failed'; break; }
+      if (failures >= 3 || targets.length === 1) step.status = 'failed';
     }
+  };
+
+  for (const t of targets) {
+    if (signal.aborted) break;
+    if (step.done && (room() < 0 || step.pages >= pages)) { partial = true; note(`${fast ? 'Fast scrape.' : `Reached the ${step.pages >= pages ? 'page' : 'time'} limit.`} ${targets.length - step.done} area${targets.length - step.done === 1 ? '' : 's'} go first next run.`); break; }
+    step.part = 0;
+    const j: Job = { t, began: now(), read: 0, quiet: 0, it: src.sweep(t, { signal, maxPages: Math.max(1, pages - step.pages), page: (of) => { step.pages++; j.read++; if (of) step.part = Math.min(0.99, j.read / of); push(); } }) };
+    // In a hurry, several areas share the time, so the first one can't use it all.
+    await work(j, fast ? Date.now() + Math.max(FAST.areaMs, room() / (targets.length - step.done)) : Infinity);
+    if ((step.status as Step['status']) === 'failed') break;
     step.done++;
+    step.part = 0;
     push();
   }
+  // Areas cut short carry on with the time the quick ones left.
+  const more = step.done === targets.length ? cut.splice(0) : [];
+  for (const [i, j] of more.entries()) {
+    if (signal.aborted || room() < 3000) { cut.push(j); continue; }
+    step.done = targets.length - (more.length - i);
+    await work(j, Date.now() + room() / (more.length - i));
+    step.done = targets.length;
+  }
+  for (const j of cut) { partial = true; note('Fast scrape. The next scheduled run reads the rest.'); await j.it.return({ complete: false }); }
   kv.set(`swept.${src.id}`, seenAt);
   // Score this site's homes now, so results show up while slower sites are still being read.
   if (mine.size && !signal.aborted) { refresh(mine); await analyze(mine); emit('data', { reason: 'progress' }); }
   step.ms = Date.now() - t0;
   step.area = '';
-  if (step.status !== 'failed') step.status = signal.aborted || partial ? 'partial' : 'done';
+  if ((step.status as Step['status']) !== 'failed') step.status = signal.aborted || partial ? 'partial' : 'done';
   push(true);
 }
 
@@ -215,8 +255,9 @@ async function enrich(searches: SavedSearch[], state: RunState, signal: AbortSig
   const rank = (p: Property) => (p.favorite || p.stage ? 1000 : 0) + (p.detailAt ? 0 : 5) + (p.metrics?.score ?? 0);
   const todo = [...props().values()].filter((p) => {
     if (p.detailAt && +new Date(p.detailAt) > old && !(p.lastPriceChangeAt && p.lastPriceChangeAt > p.detailAt)) return false;
+    if (state.fast && (p.detailAt || p.firstSeen < state.startedAt) && !p.favorite && !p.stage) return false;
     return !p.hidden && (p.favorite || !!p.stage || searches.some((s) => matchesBasics(p, s.criteria)));
-  }).sort((a, b) => rank(b) - rank(a)).map((p) => ({ p, l: detailUrl(p.id) })).filter((x) => x.l).slice(0, settings().scrape.maxDetails);
+  }).sort((a, b) => rank(b) - rank(a)).map((p) => ({ p, l: detailUrl(p.id) })).filter((x) => x.l).slice(0, state.details.most);
   state.details.total = todo.length;
   push(true);
   let misses = 0;

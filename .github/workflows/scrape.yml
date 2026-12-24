@@ -4,7 +4,9 @@ on:
   schedule: # UTC. GitHub often starts these 5 to 30 minutes late.
     - cron: '23 14 * * *' # 6:23 AM Pacific in winter, 7:23 in summer
     - cron: '23 1 * * *' # 5:23 PM Pacific in winter, 6:23 in summer
-  workflow_dispatch: # the "Run workflow" button, also pressed by the site's Scrape now
+  issues: # "Scrape now" on the site opens an issue that holds the searches, encrypted
+    types: [opened]
+  workflow_dispatch: # the "Run workflow" button: a full scrape
   push: # code changes rebuild the site with the listings already on file
     branches: [main]
     paths-ignore: ['**.md']
@@ -14,27 +16,39 @@ permissions:
 
 jobs:
   scrape:
-    if: github.event_name != 'push'
+    # Anyone can open an issue here, so only the owner and people they added can start a scrape with one.
+    if: >-
+      github.event_name != 'push' && (github.event_name != 'issues' ||
+      (startsWith(github.event.issue.title, 'Scrape now') && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency: { group: scrape, cancel-in-progress: false }
     permissions:
-      contents: write # the "data" branch
-      actions: write # the last step
+      contents: write # the "data" and "progress" branches
+      actions: write # keeping the schedule on
+      issues: write # closing the one that asked
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
+      - name: Tell the site it has started
+        run: node server/beacon.ts start
       - run: npm ci --no-audit --no-fund
       - name: Get the last listings
-        run: bash cloud/restore.sh last
+        run: bash cloud/restore.sh last plan
       - name: Scrape
         run: node --disable-warning=ExperimentalWarning server/cloud.ts last next
         env:
           HOUSESCOUT_DATA: work
           HOUSESCOUT_TRIGGER: ${{ github.event_name }}
+          HOUSESCOUT_ASK: ${{ github.event.issue.body }}
+          HOUSESCOUT_KEY: ${{ secrets.HOUSESCOUT_KEY }}
           HOUSESCOUT_PLAN: ${{ secrets.HOUSESCOUT_PLAN }}
+          EMAIL_ADDRESS: ${{ secrets.EMAIL_ADDRESS }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_HOST: ${{ secrets.EMAIL_HOST }}
       - name: Save the listings
+        id: save
         working-directory: next
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,6 +58,16 @@ jobs:
           git add -A
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Listings, $(date -u +'%Y-%m-%d %H:%M') UTC"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Tell the site how it ended
+        if: always()
+        run: node server/beacon.ts end "${{ job.status }}" "${{ steps.save.outputs.sha }}" next
+      - name: Close the issue that asked
+        if: always() && github.event_name == 'issues'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close "${{ github.event.issue.number }}" --repo "$GITHUB_REPOSITORY"
       # GitHub pauses schedules in repositories that go quiet for 60 days. This keeps it on.
       - name: Keep the schedule on
         if: always()
@@ -54,7 +78,7 @@ jobs:
 
   site:
     needs: scrape
-    if: ${{ !cancelled() && needs.scrape.result != 'failure' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.scrape.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency: { group: pages, cancel-in-progress: false }

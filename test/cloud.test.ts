@@ -8,9 +8,8 @@ import { before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { blake2b } from 'blakejs';
-import nacl from 'tweetnacl';
-import { TIMES_UTC, type Plan } from '../shared/plan.ts';
+import { SLOT, TIMES_UTC, type Live, type Plan } from '../shared/plan.ts';
+import { findSealed, newKey, seal, unseal } from '../shared/seal.ts';
 import type { RawListing } from '../server/lib/normalize.ts';
 import type { LocationSpec } from '../shared/types.ts';
 
@@ -18,7 +17,8 @@ const { all, DATA_DIR, get, run } = await import('../server/lib/db.ts');
 const { ingest } = await import('../server/lib/ingest.ts');
 const { analyze } = await import('../server/lib/analyze.ts');
 const { loadStore, props } = await import('../server/lib/store.ts');
-const { applyPlan, publish, readPlan } = await import('../server/cloud.ts');
+const { applyPlan, choosePlan, publish, readPlan } = await import('../server/cloud.ts');
+const { names } = await import('../server/beacon.ts');
 const { condense, readCondition } = await import('../server/lib/condition.ts');
 const { matches } = await import('../server/lib/match.ts');
 
@@ -30,11 +30,11 @@ const REMARKS = 'Investor special, needs work and a new roof. Sold as-is. Call P
 const notify = { newMatch: true, priceDrop: true, statusChange: false, backOnMarket: true, push: false };
 
 type Op = [string, string, unknown?];
-function visit(dir: string, saved: Record<string, string>, ops: Op[], github?: { key: string }) {
+function visit(dir: string, saved: Record<string, string>, ops: Op[], github: { key?: string; live?: Partial<Live> } = {}) {
   const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(path.join(root, 'test/browser.mjs')).href, path.join(root, 'test/visitor.ts')], { input: JSON.stringify({ dir, saved, ops, github }), encoding: 'utf8', maxBuffer: 1e8 });
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
-  return { ...j, json: j.answers.map((a: any) => a.json) } as { answers: any[]; json: any[]; saved: Record<string, string>; sent: any[] };
+  return { ...j, json: j.answers.map((a: any) => a.json) } as { answers: any[]; json: any[]; saved: Record<string, string>; asked: string[] };
 }
 const query = (x = {}): Op => ['POST', '/properties/query', { criteria: { locations: [], excludeLocations: [], ...x } }];
 const publicDb = (dir: string) => { const f = path.join(dir, 'x.db'); fs.writeFileSync(f, zlib.gunzipSync(fs.readFileSync(path.join(dir, 'housescout.db.gz')))); return f; };
@@ -82,7 +82,7 @@ test('a first visit shows the listings with the starter searches and no alerts',
   const v = visit(out(1), {}, [['GET', '/bootstrap'], query(), ['GET', '/alerts'], ['GET', '/nowhere']]);
   assert.equal(v.json[0].total, 6);
   assert.ok(v.json[0].searches.length >= 1);
-  assert.equal(v.json[0].cloud.connected, false);
+  assert.equal(v.json[0].cloud.plan, 'never');
   assert.equal(v.json[1].stats.total, 6);
   assert.deepEqual(v.json[2], []);
   assert.equal(v.answers[3].status, 404);
@@ -125,31 +125,70 @@ test('what a visitor saves comes back, moves to the new listings, and turns into
   assert.equal(four.answers[3].status, 400);
 });
 
-test('connecting sends the searches sealed, so only GitHub can read them', () => {
-  const pair = nacl.box.keyPair(), key = Buffer.from(pair.publicKey).toString('base64'), token = 'github_pat_abc123';
-  const blocked = visit(out(1), {}, [['POST', '/runs', {}], ['POST', '/cloud/connect', { token: 'nope' }]], { key });
-  assert.ok(blocked.answers.every((a) => a.status === 400));
-  assert.ok(!blocked.sent.some((s) => s.method !== 'GET'));
-
-  const v = visit(out(1), {}, [['PATCH', '/properties/2/track', { favorite: true }], ['POST', '/cloud/connect', { token }], ['GET', '/bootstrap'], ['POST', '/runs', {}]], { key });
+test('Scrape now carries the searches sealed, and the site knows when the scraper has them', async () => {
+  const key = newKey(), favorite: Op = ['PATCH', '/properties/2/track', { favorite: true }], mail: Op = ['PUT', '/settings', { notify: { email: { enabled: true, to: 'kim@example.test' } } }];
+  const v = visit(out(1), { 'housescout.token': 'github_pat_old' }, [favorite, mail, ['GET', '/bootstrap'], ['POST', '/cloud/asked', {}], ['GET', '/bootstrap']], { key: key.seal });
   assert.ok(v.answers.every((a) => a.status === 200), JSON.stringify(v.answers));
-  assert.deepEqual([v.json[2].cloud.connected, v.json[2].cloud.sent], [true, true]);
-  const put = v.sent.find((s) => s.method === 'PUT'), box = Buffer.from(put.body.encrypted_value, 'base64');
-  assert.equal(put.path, '/actions/secrets/HOUSESCOUT_PLAN');
-  assert.ok(!JSON.stringify(v.sent).includes('Cloud St'));
-  const from = box.subarray(0, 32), plain = nacl.box.open(box.subarray(32), blake2b(Buffer.concat([from, pair.publicKey]), undefined, 24), from, pair.secretKey);
-  const plan = readPlan(Buffer.from(plain!).toString(), '');
+  assert.ok(!('housescout.token' in v.saved), 'the old token is forgotten');
+  const link = new URL(v.json[2].cloud.link), body = link.searchParams.get('body')!;
+  assert.equal(link.origin + link.pathname, 'https://github.com/owner/site/issues/new');
+  assert.ok(!/Cloud St|kim@/.test(decodeURIComponent(link.href)));
+  assert.equal(await unseal(findSealed(body)!, newKey().open), null);
+  const plan = readPlan((await unseal(findSealed(body)!, key.open))!, '');
   assert.equal(plan.watch[0].address, '202 Cloud St');
-  assert.ok(plan.searches.length >= 1);
-  assert.ok(v.sent.some((s) => s.path.endsWith('/dispatches') && s.auth === `Bearer ${token}`));
-  assert.ok(!('housescout.token' in JSON.parse(v.saved['housescout.saved'])) && !v.saved['housescout.saved'].includes(token), 'a backup must not carry the token');
+  assert.deepEqual(plan.settings.notify!.email, { enabled: true, to: 'kim@example.test', when: 'every' });
+  assert.ok(plan.searches.length >= 1 && /^[\w-]{8}$/.test(plan.id!));
+  assert.deepEqual([v.json[2].cloud.plan, v.json[4].cloud.plan], ['never', 'asked']);
+
+  // The scraper repeats the id of what it was given: first in its progress, later beside the listings.
+  const live: Partial<Live> = { run: 5, url: 'https://github.com/owner/site/actions/runs/5', state: 'running', phase: 'Reading listings', pct: 40, left: 60, startedAt: '2026-12-01T12:00:00Z', plan: plan.id!, steps: [], details: { done: 0, total: 0 } };
+  const during = visit(out(1), v.saved, [['GET', '/bootstrap'], ['POST', '/searches', { name: 'Later', criteria: { locations: [ZIP], excludeLocations: [] }, notify }], ['GET', '/bootstrap']], { key: key.seal, live });
+  assert.deepEqual([during.json[0].run.pct, during.json[0].run.left, during.json[0].cloud.plan, during.json[2].cloud.plan], [40, 60, 'has', 'changed']);
+  assert.ok(during.asked.every((u) => /^https:\/\/raw\.githubusercontent\.com\/owner\/site\/progress\/\d+\.json$/.test(u)), during.asked.join());
+
+  // Finished: the page offers the new listings, and remembers where they are.
+  const after = visit(out(1), v.saved, [['GET', '/bootstrap']], { key: key.seal, live: { ...live, state: 'done', added: 3, data: { sha: 'abc', at: '2099-01-01T10:00:00.000Z' } } });
+  assert.deepEqual([after.json[0].run, after.json[0].cloud.waiting], [null, { added: 3 }]);
+  assert.equal(JSON.parse(after.saved['housescout.fresh']).sha, 'abc');
+  const broke = visit(out(1), v.saved, [['GET', '/bootstrap']], { key: key.seal, live: { ...live, state: 'failed' } });
+  assert.equal(broke.json[0].cloud.failed, live.url);
+});
+
+test('searches too long for a link go by clipboard', async () => {
+  const key = newKey(), points = Array.from({ length: 900 }, () => [40 + Math.random(), -82 + Math.random()]);
+  const v = visit(out(1), {}, [['POST', '/searches', { name: 'Drawn', criteria: { locations: [{ kind: 'polygon', points, label: 'Mine' }], excludeLocations: [] }, notify }], ['GET', '/bootstrap']], { key: key.seal });
+  const c = v.json[1].cloud;
+  assert.ok(c.link.length < 500 && !findSealed(decodeURIComponent(c.link)));
+  assert.ok((await unseal(c.paste, key.open))!.includes('Drawn'));
+});
+
+test('the scraper uses the newest searches it can open, and keeps them sealed', async () => {
+  const key = newKey(), dir = out(9), plan = (name: string) => JSON.stringify({ v: 1, id: name, watch: [], settings: {}, searches: [] });
+  fs.mkdirSync(dir, { recursive: true });
+  const id = async (env: object) => { const r = await choosePlan(dir, { HOUSESCOUT_KEY: key.open, ...env }); return [r.plan.id ?? 'starter', !!r.sealed]; };
+  assert.deepEqual(await id({}), ['starter', false]);
+  assert.deepEqual(await id({ HOUSESCOUT_PLAN: plan('secret') }), ['secret', false]);
+  fs.writeFileSync(path.join(dir, 'plan.sealed'), await seal(plan('kept'), key.seal));
+  assert.deepEqual(await id({ HOUSESCOUT_PLAN: plan('secret') }), ['kept', true]);
+  assert.deepEqual(await id({ HOUSESCOUT_ASK: `Press Create\n\`\`\`\n${await seal(plan('asked'), key.seal)}\n\`\`\`` }), ['asked', true]);
+  assert.deepEqual(await id({ HOUSESCOUT_ASK: 'typed by hand' }), ['kept', true]);
+  await assert.rejects(id({ HOUSESCOUT_KEY: newKey().open }), /could not be opened/);
+
+  const kept = await seal(plan('kept'), key.seal), meta = await publish(out(3), '2026-12-02T10:00:00.000Z', 'done', [ZIP], { plan: 'kept', sealed: kept, email: 'sent' });
+  assert.deepEqual([meta.plan, meta.email], ['kept', 'sent']);
+  assert.equal(fs.readFileSync(path.join(out(3), 'plan.sealed'), 'utf8'), kept);
+});
+
+test('progress files cover the moment they are written and a while after', () => {
+  const at = 1_800_000_007_000, slot = Math.floor(at / 1000 / SLOT), list = names(at, 8);
+  assert.deepEqual([list[0], list.at(-1), list.includes(slot)], [slot - 4, slot + 8, true]);
 });
 
 test('a plan is applied with its limits, and what was on file already is not news', async () => {
   const wild: Plan = { v: 1, watch: [], settings: { scrape: { maxMinutes: 9999, maxPages: 0 } }, searches: [{ name: 'A', strategy: 'flip', active: true, color: '#1', criteria: { locations: [ZIP], excludeLocations: [] }, notify }] };
   await applyPlan(wild, { at: '2026-12-01T10:00:00.000Z', status: 'done', homes: 1, bytes: 1, areas: ['zip:44301'], numbers: '' });
   const { settings } = await import('../server/lib/settings.ts'), { updateMatches } = await import('../server/lib/searches.ts');
-  assert.deepEqual([settings().scrape.maxMinutes, settings().scrape.maxPages], [25, 1]);
+  assert.deepEqual([settings().scrape.maxMinutes, settings().scrape.maxPages, settings().notify.email.enabled], [25, 1, false]);
   const s = get('SELECT id, last_run_at FROM searches')!;
   assert.equal(s.last_run_at, '2026-12-01T10:00:00.000Z');
   assert.deepEqual(updateMatches(s.id), []);

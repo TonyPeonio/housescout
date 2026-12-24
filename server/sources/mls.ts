@@ -84,7 +84,7 @@ function bathsOf(s: any): number | null {
 }
 
 export const coldwell: Source = {
-  id: 'coldwell', name: 'MLS via Coldwell Banker', kind: 'mls', home: CB,
+  id: 'coldwell', name: 'MLS via Coldwell Banker', kind: 'mls', home: CB, newestFirst: true,
   about: 'Every broker-listed home in the local MLS, with remarks, taxes, parcel number, lot, systems and photos.',
   targets(spec) {
     if (spec.kind === 'state') return [];
@@ -110,8 +110,8 @@ export const coldwell: Source = {
         if (page === 1 && e instanceof HttpError && (e.status === 404 || e.status === 500)) return { complete: false, note: `No page for ${t.label}` };
         throw e;
       }
-      ctx.page();
       const { total, listings, raw } = parseCbSearch(html);
+      ctx.page(Math.ceil(total / 32));
       const fresh = listings.filter((l) => !seen.has(l.sourceId));
       fresh.forEach((l) => seen.add(l.sourceId));
       yield fresh;

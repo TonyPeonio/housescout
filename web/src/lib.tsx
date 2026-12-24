@@ -5,7 +5,7 @@ import type { Assumptions, CostItem, Criteria, Grade, Metrics, Property, PropTyp
 export type Row = Omit<Property, 'photos' | 'description' | 'features' | 'rehabPlan' | 'metrics'> & { photo: string | null; photoCount: number; metrics: Omit<Metrics, 'scoreParts'> | null };
 
 export interface Step { source: string; name: string; status: 'waiting' | 'running' | 'done' | 'partial' | 'failed' | 'skipped'; area: string; done: number; total: number; found: number; added: number; changed: number; pages: number; notes: string[]; ms: number }
-export interface RunState { id: number; trigger: string; label: string; startedAt: string; phase: string; steps: Step[]; found: number; added: number; changed: number; matched: number; details: { done: number; total: number }; queued: number }
+export interface RunState { id: number; trigger: string; label: string; startedAt: string; phase: string; steps: Step[]; found: number; added: number; changed: number; matched: number; details: { done: number; total: number }; queued: number; /** Percent, and seconds left. */ pct: number; left: number | null; fast: boolean; /** The run on GitHub. */ url?: string }
 export interface SourceInfo { id: string; name: string; kind: 'mls' | 'bank' | 'auction' | 'owner'; home: string; about: string; enabled: boolean }
 export interface Settings {
   schedule: { enabled: boolean; times: string[]; days: number[]; catchUp: boolean };
@@ -13,20 +13,24 @@ export interface Settings {
   scrape: { maxPages: number; maxDetails: number; maxMinutes: number; compHeadroom: number; staleDays: number };
   assumptions: Assumptions; rehabRates: RehabRates; costBook: CostItem[];
   notify: {
-    email: { enabled: boolean; host: string; port: number; secure: boolean; user: string; pass: string; from: string; to: string };
+    email: { enabled: boolean; host: string; port: number; user: string; pass: string; from: string; to: string; when: 'every' | 'scheduled' | 'daily' };
     ntfy: { enabled: boolean; server: string; topic: string }; webhook: { enabled: boolean; url: string }; onlyWhenNew: boolean;
   };
   rentcastKey: string; favoriteDropPct: number;
 }
 /** Present only on GitHub Pages, where scraping happens on GitHub and everything personal stays in the browser. */
 export interface Cloud {
-  repo: string; url: string; connected: boolean;
-  /** The scraper has the searches and favorites as they are now. */
-  sent: boolean; sendError: string | null;
+  repo: string; url: string; secrets: string;
+  /** Opens GitHub with the searches filled in, sealed. When they are too long for a link, `paste` goes on the clipboard. */
+  link: string; paste: string | null;
+  /** The searches the scraper works from: these ones, on their way, an earlier version of these, or not from this browser. */
+  plan: 'has' | 'asked' | 'changed' | 'never';
+  /** How the last summary email went. */
+  email: string | null;
   /** Link to the last scrape, if it failed. */
   failed: string | null;
   /** Newer listings are published than the ones on screen. */
-  waiting: boolean; at: string | null;
+  waiting: { added: number | null } | null; at: string | null;
 }
 export interface Boot {
   cloud?: Cloud;

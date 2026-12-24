@@ -6,8 +6,8 @@ import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-sans-condensed/500.css';
 import '@fontsource/ibm-plex-sans-condensed/600.css';
 import './styles.css';
-import { ago, api, AppCtx, connect, go, Link, num, openSite, soon, useLive, useLoc, type App, type Boot, type RunState } from './lib.tsx';
-import { Btn, Icon, Problem } from './ui.tsx';
+import { ago, api, AppCtx, connect, go, Link, openSite, plural, soon, useLive, useLoc, type App, type Boot, type RunState } from './lib.tsx';
+import { Ask, Btn, Icon, Problem, RunBar } from './ui.tsx';
 import Deals from './pages/Deals.tsx';
 import { SearchEdit, SearchList } from './pages/Searches.tsx';
 import Favorites from './pages/Favorites.tsx';
@@ -44,12 +44,11 @@ function Shell() {
     : seg[0] === 'favorites' ? <Favorites /> : seg[0] === 'pipeline' ? <Pipeline /> : seg[0] === 'compare' ? <Compare ids={(query.get('ids') ?? '').split(',').map(Number).filter(Boolean)} /> : seg[0] === 'markets' ? <Markets /> : seg[0] === 'alerts' ? <Alerts /> : seg[0] === 'scraping' ? <Runs /> : seg[0] === 'settings' ? <Settings />
     : <div className="empty"><h2>There's no page here</h2><Btn onClick={() => go('/')}>Go to deals</Btn></div>;
   const run = boot.run, cl = boot.cloud, ready = boot.searches.some((s) => s.active) || boot.total > 0;
-  const done = run ? run.steps.filter((s) => !['waiting', 'running'].includes(s.status)).length : 0;
   return <AppCtx.Provider value={ctx}><a className="skip" href="#main">Skip to content</a>
     <div className="shell"><aside className="rail"><Link to="/" className="brand"><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 15.500 16 6l11 9.500M8.500 13.500V26h15V13.500" fill="none" stroke="currentColor" strokeWidth="2.600" strokeLinejoin="round" strokeLinecap="round" /><path d="M13 26v-7h6v7" className="door" /></svg>HouseScout</Link>
       <nav aria-label="Main">{NAV.map(([to, l, ic]) => <Link key={to} to={to} aria-current={here?.[0] === to ? 'page' : undefined}><Icon n={ic} size={20} /><span>{l}</span>{to === '/alerts' && boot.unread > 0 && <b className="count">{boot.unread > 99 ? '99+' : boot.unread}</b>}</Link>)}</nav>
-      <div className="runbox">{run && cl ? <Link to="/scraping"><b>{run.phase}</b><progress aria-label="Scraping" /><small>Started {ago(run.startedAt)}. Usually 15 to 40 minutes.</small></Link> : cl && !cl.connected ? <><a className="btn main" href={cl.url} target="_blank" rel="noreferrer"><Icon n="refresh" />Scrape now</a><small>Opens GitHub. <Link to="/settings#github">Connect it</Link> to scrape from here.</small></> : run ? <><Link to="/scraping"><b>{run.phase}</b><progress max={run.steps.length + 1} value={done + (run.details.total ? run.details.done / run.details.total : 0)} aria-label="Scrape progress" /><small>{num(run.found)} listings, {num(run.added)} new</small></Link></> : <><Btn kind="main" icon="refresh" disabled={!ready} onClick={() => void attempt(api('/runs', {}), cl ? 'Asked GitHub to scrape. It starts within a minute.' : 'Scraping now. Homes appear as each site is read.')}>Scrape now</Btn><small>Next run {soon(boot.nextRun)}</small></>}</div></aside>
-      <main id="main" tabIndex={-1}>{err && <p className="offline" role="alert">{err}</p>}{cl?.waiting && <p className="offline fresh" role="status">New listings are in. <button type="button" onClick={() => location.reload()}>Show them</button></p>}{cl?.failed && <p className="offline" role="alert">The last scrape failed, so these are the listings from {ago(cl.at)}. <a href={cl.failed} target="_blank" rel="noreferrer">See why on GitHub</a></p>}<Guard at={path}>{page}</Guard></main></div>
+      <div className="runbox">{run ? <Link to="/scraping"><b>{run.phase}</b><RunBar run={run} /></Link> : <>{cl ? <Ask /> : <Btn kind="main" icon="refresh" disabled={!ready} onClick={() => void attempt(api('/runs', {}), 'Scraping now. Homes appear as each site is read.')}>Scrape now</Btn>}<small>{cl?.plan === 'asked' ? 'Press Create on GitHub to start' : `Next run ${soon(boot.nextRun)}`}</small></>}</div></aside>
+      <main id="main" tabIndex={-1}>{err && <p className="offline" role="alert">{err}</p>}{cl?.waiting && <p className="offline fresh" role="status">{cl.waiting.added ? `The scrape is done, with ${plural(cl.waiting.added, 'new home')}.` : 'New listings are in.'} <button type="button" onClick={() => location.reload()}>Show them</button></p>}{cl?.failed && <p className="offline" role="alert">The last scrape failed, so these are the listings from {ago(cl.at)}. <a href={cl.failed} target="_blank" rel="noreferrer">See why on GitHub</a></p>}<Guard at={path}>{page}</Guard></main></div>
     <div className="toasts" role="status" aria-live="polite">{toasts.map((t) => <div key={t.id} className={t.kind}>{t.msg}{t.action && <button type="button" onClick={() => { t.action!.run(); setToasts((x) => x.filter((y) => y.id !== t.id)); }}>{t.action.label}</button>}</div>)}</div></AppCtx.Provider>;
 }
 

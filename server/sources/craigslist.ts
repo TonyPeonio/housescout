@@ -62,16 +62,21 @@ export const craigslist: Source = {
     if (t.priceMin) q.set('min_price', String(t.priceMin));
     if (t.priceMax) q.set('max_price', String(t.priceMax));
     const posts = parseClList(await fetchText(`${CL}/search/area/${t.scope.slice(3)}?${q}`, { signal: ctx.signal }));
-    ctx.page();
     const good = posts.filter((p) => (p.price ?? 0) >= 3000 && !JUNK.test(p.title));
+    const onFile = new Map(good.map((p) => [p.id, get<any>('SELECT l.price, p.address, p.city, p.state, p.zip, p.lat, p.lng, p.type FROM listings l JOIN properties p ON p.id = l.property_id WHERE l.source = ? AND l.source_id = ?', 'craigslist', p.id)]));
+    // Posts already on file first: they cost nothing, and a scrape in a hurry may stop before the end.
+    const same = (p: (typeof good)[number]) => onFile.get(p.id)?.price === p.price;
+    good.sort((a, b) => Number(same(b)) - Number(same(a)));
+    const of = 1 + Math.min(80, good.filter((p) => !same(p)).length);
+    ctx.page(of);
     let read = 0;
     for (const p of good) {
       // Known posts are confirmed from the results page alone; only new or repriced ones are opened.
-      const known = get<any>('SELECT l.price, p.address, p.city, p.state, p.zip, p.lat, p.lng, p.type FROM listings l JOIN properties p ON p.id = l.property_id WHERE l.source = ? AND l.source_id = ?', 'craigslist', p.id);
+      const known = onFile.get(p.id);
       if (known && known.price === p.price) { yield [{ source: 'craigslist', sourceId: p.id, url: p.url, address: known.address, city: known.city, state: known.state, zip: known.zip, lat: known.lat, lng: known.lng, type: known.type, price: p.price, status: 'active', saleType: 'fsbo' }]; continue; }
       if (read++ >= 80) return { complete: false, note: 'More new posts than one run reads; the rest come next run' };
       const d = await this.detail!(p.url, ctx.signal);
-      ctx.page();
+      ctx.page(of);
       if (d) yield [{ ...d, price: d.price ?? p.price }];
     }
     return { complete: true };
