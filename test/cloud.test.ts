@@ -8,6 +8,8 @@ import { before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { lock } from '../shared/lock.ts';
 import { SLOT, TIMES_UTC, type Live, type Plan } from '../shared/plan.ts';
 import { findSealed, newKey, seal, unseal } from '../shared/seal.ts';
 import type { RawListing } from '../server/lib/normalize.ts';
@@ -30,11 +32,11 @@ const REMARKS = 'Investor special, needs work and a new roof. Sold as-is. Call P
 const notify = { newMatch: true, priceDrop: true, statusChange: false, backOnMarket: true, push: false };
 
 type Op = [string, string, unknown?];
-function visit(dir: string, saved: Record<string, string>, ops: Op[], github: { key?: string; live?: Partial<Live> } = {}) {
+function visit(dir: string, saved: Record<string, string>, ops: Op[], github: { key?: string; live?: Partial<Live>; login?: object; answer?: Record<string, number> } = {}) {
   const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(path.join(root, 'test/browser.mjs')).href, path.join(root, 'test/visitor.ts')], { input: JSON.stringify({ dir, saved, ops, github }), encoding: 'utf8', maxBuffer: 1e8 });
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
-  return { ...j, json: j.answers.map((a: any) => a.json) } as { answers: any[]; json: any[]; saved: Record<string, string>; asked: string[] };
+  return { ...j, json: j.answers.map((a: any) => a.json) } as { answers: any[]; json: any[]; saved: Record<string, string>; asked: string[]; sent: { path: string; auth: string; body: any }[] };
 }
 const query = (x = {}): Op => ['POST', '/properties/query', { criteria: { locations: [], excludeLocations: [], ...x } }];
 const publicDb = (dir: string) => { const f = path.join(dir, 'x.db'); fs.writeFileSync(f, zlib.gunzipSync(fs.readFileSync(path.join(dir, 'housescout.db.gz')))); return f; };
@@ -150,8 +152,52 @@ test('Scrape now carries the searches sealed, and the site knows when the scrape
   const after = visit(out(1), v.saved, [['GET', '/bootstrap']], { key: key.seal, live: { ...live, state: 'done', added: 3, data: { sha: 'abc', at: '2099-01-01T10:00:00.000Z' } } });
   assert.deepEqual([after.json[0].run, after.json[0].cloud.waiting], [null, { added: 3 }]);
   assert.equal(JSON.parse(after.saved['housescout.fresh']).sha, 'abc');
+  // The scrape it asked for is over, so it stops waiting for one to begin.
+  assert.equal(after.json[0].cloud.plan, 'has');
   const broke = visit(out(1), v.saved, [['GET', '/bootstrap']], { key: key.seal, live: { ...live, state: 'failed' } });
-  assert.equal(broke.json[0].cloud.failed, live.url);
+  assert.deepEqual([broke.json[0].cloud.failed, broke.json[0].cloud.plan], [live.url, 'never']);
+});
+
+test('the password starts and stops scrapes without a GitHub account', async () => {
+  const key = newKey(), app = generateKeyPairSync('rsa', { modulusLength: 2048 }), login = { app: 'Iv1.test', install: 77, name: 'housescout-test', ...(await lock(new Uint8Array(app.privateKey.export({ type: 'pkcs8', format: 'der' })), 'bado-kiru-mesa-nolu', 2000)) };
+  const signIn = (password: string): Op => ['POST', '/cloud/login', { password }], boot: Op = ['GET', '/bootstrap'];
+  const v = visit(out(1), {}, [boot, ['POST', '/cloud/scrape', {}], signIn('not it at all'), boot, signIn(' bado-kiru-mesa-nolu '), boot, ['POST', '/cloud/scrape', {}], boot], { key: key.seal, login });
+  assert.deepEqual(v.answers.map((a) => a.status), [200, 400, 400, 200, 200, 200, 200, 200]);
+  assert.deepEqual([v.json[1].error, v.json[2].error], ['Sign in first.', "That password isn't right."]);
+  assert.deepEqual([0, 3, 5, 7].map((i) => v.json[i].cloud.login), ['out', 'out', 'in', 'in']);
+  assert.equal(v.json[7].cloud.plan, 'asked');
+  assert.ok(!JSON.stringify(v.saved).includes('nolu'), 'the password is not kept');
+
+  const [pass, go] = v.sent, [head, body, sig] = pass.auth.replace('Bearer ', '').split('.'), says = JSON.parse(Buffer.from(body, 'base64url').toString()), hourOn = Date.now() / 1000 + 3600;
+  assert.equal(v.sent.length, 2);
+  assert.equal(pass.path, '/app/installations/77/access_tokens');
+  assert.deepEqual(pass.body, { repositories: ['site'], permissions: { actions: 'write' } });
+  assert.ok(verify('RSA-SHA256', Buffer.from(`${head}.${body}`), app.publicKey, Buffer.from(sig, 'base64url')));
+  assert.ok(says.iss === 'Iv1.test' && says.iat < hourOn && says.exp > hourOn && says.exp - says.iat <= 600, 'the badge goes by the real time, not the slow clock');
+  assert.deepEqual([go.path, go.auth, go.body.ref, go.body.inputs.fast], ['/repos/owner/site/actions/workflows/scrape.yml/dispatches', 'Bearer hour-pass', 'main', 'true']);
+  const plan = readPlan((await unseal(go.body.inputs.searches, key.open))!, '');
+  assert.equal(plan.settings.notify!.email!.enabled, true, 'summaries are on unless someone turns them off');
+
+  const live: Partial<Live> = { run: 5, url: 'https://github.com/owner/site/actions/runs/5', state: 'running', phase: 'Reading listings', pct: 40, left: 60, startedAt: '2026-12-01T12:00:00Z', plan: 'x', steps: [], details: { done: 0, total: 0 } };
+  const busy = visit(out(1), {}, [signIn('bado-kiru-mesa-nolu'), ['POST', '/cloud/scrape', {}], ['POST', '/cloud/stop', {}]], { key: key.seal, login, live });
+  assert.match(busy.json[1].error, /already running/);
+  assert.equal(busy.sent.at(-1)!.path, '/repos/owner/site/actions/runs/5/cancel');
+
+  const full = visit(out(1), {}, [signIn('bado-kiru-mesa-nolu'), ['POST', '/cloud/scrape', { full: true }], ['POST', '/cloud/logout', {}], boot], { key: key.seal, login });
+  assert.deepEqual([full.sent[1].body.inputs.fast, full.json[3].cloud.login], ['false', 'out']);
+  const gone = visit(out(1), {}, [signIn('bado-kiru-mesa-nolu'), ['POST', '/cloud/scrape', {}], boot], { key: key.seal, login, answer: { access_tokens: 401 } });
+  assert.match(gone.json[1].error, /run the setup again/);
+  assert.equal(gone.json[2].cloud.plan, 'never');
+});
+
+test('summaries go out by default once there is someone to send them to', async () => {
+  const { settings } = await import('../server/lib/settings.ts'), on = async (notify: object) => { await applyPlan({ v: 1, searches: [], watch: [], settings: { notify } }, null); return settings().notify.email.enabled; };
+  try {
+    assert.equal(await on({}), false);
+    process.env.EMAIL_TO = 'kim@example.test';
+    assert.equal(await on({}), true);
+    assert.equal(await on({ email: { enabled: false, to: '', when: 'every' } }), false);
+  } finally { delete process.env.EMAIL_TO; }
 });
 
 test('searches too long for a link go by clipboard', async () => {

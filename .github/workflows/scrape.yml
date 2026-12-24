@@ -6,7 +6,10 @@ on:
     - cron: '23 1 * * *' # 5:23 PM Pacific in winter, 6:23 in summer
   issues: # "Scrape now" on the site opens an issue that holds the searches, encrypted
     types: [opened]
-  workflow_dispatch: # the "Run workflow" button: a full scrape
+  workflow_dispatch: # "Scrape now" on the site, once someone has signed in there, and GitHub's own "Run workflow" button
+    inputs:
+      fast: { description: Only look for what is new, type: boolean, default: false }
+      searches: { description: Leave this empty. The site puts its encrypted searches here., type: string, required: false }
   push: # code changes rebuild the site with the listings already on file
     branches: [main]
     paths-ignore: ['**.md']
@@ -23,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency: { group: scrape, cancel-in-progress: false }
+    env:
+      HOUSESCOUT_FAST: ${{ github.event_name == 'issues' || inputs.fast }}
     permissions:
       contents: write # the "data" and "progress" branches
       actions: write # keeping the schedule on
@@ -41,12 +46,13 @@ jobs:
         env:
           HOUSESCOUT_DATA: work
           HOUSESCOUT_TRIGGER: ${{ github.event_name }}
-          HOUSESCOUT_ASK: ${{ github.event.issue.body }}
+          HOUSESCOUT_ASK: ${{ github.event.issue.body || inputs.searches }}
           HOUSESCOUT_KEY: ${{ secrets.HOUSESCOUT_KEY }}
           HOUSESCOUT_PLAN: ${{ secrets.HOUSESCOUT_PLAN }}
           EMAIL_ADDRESS: ${{ secrets.EMAIL_ADDRESS }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           EMAIL_HOST: ${{ secrets.EMAIL_HOST }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
       - name: Save the listings
         id: save
         working-directory: next

@@ -19,7 +19,7 @@ const git = (args: string[], input = '') => new Promise<string>((ok, no) => {
 export const names = (at: number, ahead: number) => Array.from({ length: ahead + 5 }, (_, i) => Math.floor(at / 1000 / SLOT) - 4 + i);
 
 const blank = (): Live => ({
-  run: Number(env.GITHUB_RUN_ID ?? 0), url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, state: 'running', trigger: env.GITHUB_EVENT_NAME === 'schedule' ? 'schedule' : 'manual', fast: env.GITHUB_EVENT_NAME === 'issues',
+  run: Number(env.GITHUB_RUN_ID ?? 0), url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, state: 'running', trigger: env.GITHUB_EVENT_NAME === 'schedule' ? 'schedule' : 'manual', fast: env.HOUSESCOUT_FAST === 'true',
   startedAt: new Date().toISOString(), phase: 'Getting ready', pct: 1, left: null, plan: null, steps: [], found: 0, added: 0, changed: 0, details: { done: 0, total: 0 },
 });
 const last = (): Live => { try { return JSON.parse(fs.readFileSync(NOTE, 'utf8')); } catch { return blank(); } };

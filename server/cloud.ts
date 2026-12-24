@@ -46,7 +46,7 @@ export async function applyPlan(plan: Plan, last: Meta | null) {
   for (const t of ['matches', 'alerts', 'searches', 'tracking', 'notes']) run(`DELETE FROM ${t}`);
   const s = plan.settings ?? {}, scrape: Record<string, number> = {};
   for (const [k, most] of Object.entries(MOST)) { const v = Number(s.scrape?.[k] ?? (DEFAULTS.scrape as any)[k]); scrape[k] = Math.max(1, Math.min(most, v || 1)); }
-  saveSettings({ ...DEFAULTS, ...(s.assumptions && { assumptions: s.assumptions }), ...(s.rehabRates && { rehabRates: s.rehabRates }), sources: s.sources ?? {}, favoriteDropPct: s.favoriteDropPct ?? 0, scrape, notify: { ...DEFAULTS.notify, ...s.notify, email: { ...DEFAULTS.notify.email, ...s.notify?.email } } });
+  saveSettings({ ...DEFAULTS, ...(s.assumptions && { assumptions: s.assumptions }), ...(s.rehabRates && { rehabRates: s.rehabRates }), sources: s.sources ?? {}, favoriteDropPct: s.favoriteDropPct ?? 0, scrape, notify: { ...DEFAULTS.notify, ...s.notify, email: { ...DEFAULTS.notify.email, enabled: !!process.env.EMAIL_TO, ...s.notify?.email } } });
   loadStore();
 
   const covered = new Set(last?.areas ?? []);
@@ -123,7 +123,7 @@ export async function publish(out: string, at: string, status: string, specs: Lo
 async function main(from: string, to: string) {
   if (process.env.HOUSESCOUT_KEY) say((await unseal(await seal('ok', PLAN_KEY), process.env.HOUSESCOUT_KEY)) ? 'The key opens what the site seals.' : 'HOUSESCOUT_KEY does not belong to shared/key.ts, so searches sent from the site cannot be opened.');
   const { plan, sealed } = await choosePlan(from, process.env);
-  const event = process.env.HOUSESCOUT_TRIGGER, fast = event === 'issues', [owner, repo] = (process.env.GITHUB_REPOSITORY ?? 'owner/site').split('/');
+  const event = process.env.HOUSESCOUT_TRIGGER, fast = process.env.HOUSESCOUT_FAST === 'true', [owner, repo] = (process.env.GITHUB_REPOSITORY ?? 'owner/site').split('/');
   process.env.HOUSESCOUT_SITE ??= `https://${owner.toLowerCase()}.github.io/${repo}`;
   void beacon({ plan: plan.id ?? null });
   const dir = path.resolve(process.env.HOUSESCOUT_DATA ?? 'data'), state = path.join(from, 'housescout.db.gz');

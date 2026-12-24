@@ -17,7 +17,7 @@ import { emit } from './bus.ts';
 
 type Row = Record<string, any>;
 interface Home { seed: Row; track: Row; facts?: Row; notes?: Row[]; comps?: Row[] }
-export interface Saved { v: 1; settings: Row | null; searches: Row[]; homes: Record<string, Home>; seen: Record<string, string>; alerts: Row[]; synced: string | null }
+export interface Saved { v: 1; settings: Row | null; searches: Row[]; homes: Record<string, Home>; seen: Record<string, string>; alerts: Row[]; synced: string | null; /** Saved since summary emails became something to turn off instead of on. */ mail?: 1 }
 
 const KEY = 'housescout.saved';
 const SEED = ['address', 'unit', 'city', 'state', 'zip', 'county', 'lat', 'lng', 'type', 'units', 'beds', 'baths', 'sqft', 'lot_acres', 'year_built'];
@@ -51,7 +51,7 @@ export function snapshot(): Saved {
     delete homes[k];
   }
   const app = get('SELECT value FROM settings WHERE key = ?', 'app');
-  return { v: 1, settings: app ? JSON.parse(app.value) : null, searches: all('SELECT * FROM searches ORDER BY id'), homes, seen, synced,
+  return { v: 1, mail: 1, settings: app ? JSON.parse(app.value) : null, searches: all('SELECT * FROM searches ORDER BY id'), homes, seen, synced,
     alerts: all('SELECT a.at, a.type, a.search_id, a.title, a.body, a.read, p.addr_key AS home FROM alerts a LEFT JOIN properties p ON p.id = a.property_id ORDER BY a.id DESC LIMIT 300').reverse() };
 }
 export function save() {
@@ -85,6 +85,7 @@ export async function apply(s: Saved | null) {
     }
   });
   if (s?.settings) saveSettings(s.settings);
+  if (!s?.mail) saveSettings({ notify: { email: { enabled: true } } });
   loadStore();
   loadMarket();
   for (const [k, f] of Object.entries(facts)) {
@@ -156,7 +157,7 @@ export function plan(): Plan {
     v: 1,
     searches: listSearches().map(({ name, strategy, active, color, criteria, notify }) => ({ name, strategy, active, color, criteria, notify })),
     watch: [...props().values()].filter((p) => p.favorite || p.stage).map((p) => ({ key: '', address: p.address, unit: p.unit, city: p.city, state: p.state, zip: p.zip, favorite: p.favorite, stage: p.stage, targetPrice: p.targetPrice })),
-    settings: { sources: s.sources, favoriteDropPct: s.favoriteDropPct, assumptions: s.assumptions, rehabRates: s.rehabRates, scrape: s.scrape, notify: { ntfy: s.notify.ntfy, webhook: s.notify.webhook, ...(enabled && { email: { enabled, to, when } }), onlyWhenNew: s.notify.onlyWhenNew } },
+    settings: { sources: s.sources, favoriteDropPct: s.favoriteDropPct, assumptions: s.assumptions, rehabRates: s.rehabRates, scrape: s.scrape, notify: { ntfy: s.notify.ntfy, webhook: s.notify.webhook, email: { enabled, to, when }, onlyWhenNew: s.notify.onlyWhenNew } },
   };
 }
 export { KEY };

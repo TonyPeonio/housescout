@@ -131,14 +131,14 @@ async function mailServer(password: string) {
 
 test('the summary is sent when it is due, once, and a refused password is reported without the address', async (t) => {
   const box = await mailServer('right');
-  t.after(() => { box.close(); for (const k of ['EMAIL_ADDRESS', 'EMAIL_PASSWORD', 'EMAIL_HOST']) delete process.env[k]; });
+  t.after(() => { box.close(); for (const k of ['EMAIL_ADDRESS', 'EMAIL_PASSWORD', 'EMAIL_HOST', 'EMAIL_TO']) delete process.env[k]; });
   const scrape = async (id: number, trigger: 'manual' | 'schedule' = 'manual') => { market = [home(id), ...market]; await startRun({ trigger }); return lastSummary(); };
   assert.equal(await scrape(40), 'off');
-  saveSettings({ notify: { email: { enabled: true, to: 'kim@example.test', when: 'scheduled' } } });
+  saveSettings({ notify: { email: { enabled: true, to: '', when: 'scheduled' } } });
   assert.equal(await scrape(41), 'not due');
   assert.equal(await scrape(42, 'schedule'), 'no mailbox');
 
-  Object.assign(process.env, { EMAIL_ADDRESS: 'pat@example.test', EMAIL_PASSWORD: 'wrong', EMAIL_HOST: `127.0.0.1:${box.port}` });
+  Object.assign(process.env, { EMAIL_ADDRESS: 'pat@example.test', EMAIL_TO: 'kim@example.test', EMAIL_PASSWORD: 'wrong', EMAIL_HOST: `127.0.0.1:${box.port}` });
   const said: string[] = [], log = console.error;
   console.error = (...a) => { const m = a.join(' '); if (m.startsWith('[email]')) said.push(m); };
   try { assert.equal(await scrape(43, 'schedule'), 'refused'); } finally { console.error = log; }

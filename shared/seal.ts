@@ -5,7 +5,7 @@ import nacl from 'tweetnacl';
 
 const MARK = 'HS1.';
 const text = { to: (s: string) => new TextEncoder().encode(s), from: (b: Uint8Array) => new TextDecoder().decode(b) };
-const b64 = {
+export const b64 = {
   to(b: Uint8Array) { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''); },
   from: (s: string) => Uint8Array.from(atob(s.trim().replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0)),
 };

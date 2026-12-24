@@ -1,28 +1,25 @@
 // Settings that only exist on GitHub Pages: how scraping works there, the mailbox for emails, and backing up what this browser holds.
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { TIMES_UTC } from '../../../shared/plan.ts';
 import { ago, api, clock, saveFile, soon, useApp } from '../lib.tsx';
-import { Ask, Btn, CloudNote } from '../ui.tsx';
+import { Ask, Btn, CloudNote, SignIn } from '../ui.tsx';
 
 export function Scraper() {
-  const { boot } = useApp(), c = boot.cloud!, times = TIMES_UTC.map((t) => new Date(`${new Date().toISOString().slice(0, 10)}T${t}:00Z`)).sort((a, b) => a.getHours() - b.getHours()).map((d) => clock(d.toISOString())).join(' and ');
+  const { boot, attempt } = useApp(), [open, setOpen] = useState(false), c = boot.cloud!, times = TIMES_UTC.map((t) => new Date(`${new Date().toISOString().slice(0, 10)}T${t}:00Z`)).sort((a, b) => a.getHours() - b.getHours()).map((d) => clock(d.toISOString())).join(' and ');
   return <section className="panel setsec" id="github"><h2>Scraping</h2>
     <p><b>On its own:</b> GitHub reads everything each day around {times}, whether or not your computer is on. {boot.nextRun && `Next run ${soon(boot.nextRun)}.`} It often starts a few minutes late.{c.at && ` These listings are from ${ago(c.at)}.`}</p>
-    <p><b>When you ask:</b> Scrape now looks for what's new and checks your favorites. It opens GitHub with your searches filled in. Press Create there, then come back here to watch it run. You need to be signed in to GitHub as {c.repo.split('/')[0]}, so nobody else can start one.</p>
+    <p><b>When you ask:</b> Scrape now looks for what's new and checks your favorites. {c.login ? "It takes this site's password, once in each browser." : `It opens GitHub with your searches filled in. Press Create there, then come back here to watch it run. You need to be signed in to GitHub as ${c.repo.split('/')[0]}, so nobody else can start one.`}</p>
     <CloudNote />
-    {!boot.run && c.plan === 'has' && <div className="acts"><Ask /></div>}
+    {((!boot.run && c.plan === 'has') || c.login) && <div className="acts">{!boot.run && c.plan === 'has' && <Ask />}{c.login === 'in' ? <Btn onClick={() => void attempt(api('/cloud/logout', {}), 'Signed out')}>Sign out</Btn> : c.login && <Btn onClick={() => setOpen(true)}>Sign in</Btn>}</div>}
+    {open && <SignIn onClose={() => setOpen(false)} />}
     <p className="sub">This site and its repository are public. Anyone can see the homes and the areas that were scraped. Your searches, favorites, notes, offers and costs stay in this browser, and the copy the scraper gets is encrypted.</p></section>;
 }
 
-const MAIL: Record<string, string> = { sent: 'The last scrape sent one.', 'nothing new': 'The last scrape found nothing new, so it sent no email.', 'no mailbox': 'The last scrape could not send one, because GitHub has no mailbox to send from yet.', refused: 'The mail server refused the address and app password saved on GitHub. Check both.', failed: 'The last email could not be sent. The log of the last run on GitHub says why.' };
+const MAIL: Record<string, string> = { sent: 'The last scrape sent one.', 'nothing new': 'The last scrape found nothing new, so it sent no email.', 'no mailbox': 'None goes out yet, because the scraper has no mailbox to send from. Whoever set up this site can add one by running the setup.', refused: 'The mail server no longer accepts the mailbox the summaries come from. Whoever set up this site can fix that by running the setup again.', failed: 'The last one could not be sent. The next scrape tries again.' };
+/** How the last summary went. The mailbox itself is set up on the owner's computer, with cloud/setup.ts. */
 export function Mailbox() {
-  const { boot } = useApp(), c = boot.cloud!, add = `${c.secrets}/new`, ok = c.email === 'sent' || c.email === 'nothing new' || c.email === 'not due';
-  return <>{c.email && MAIL[c.email] && <p className={ok ? 'sub' : 'note'}>{MAIL[c.email]}</p>}
-    <details className="part" open={!ok}><summary><span>Set up the mailbox it comes from (once)</span></summary><div className="part-in"><ol className="steps-list">
-      <li>Make an app password for one of your mailboxes. For Gmail, <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">do it here</a>; 2-Step Verification has to be on.</li>
-      <li>On GitHub, <a href={add} target="_blank" rel="noreferrer">add a secret</a> named <code>EMAIL_ADDRESS</code> with that mailbox's address, and <a href={add} target="_blank" rel="noreferrer">another</a> named <code>EMAIL_PASSWORD</code> with the app password.</li>
-      <li>Press Scrape now.</li></ol>
-      <p className="sub">The password goes straight to GitHub, and this site never sees it. Gmail, Yahoo, AOL, iCloud, Fastmail, Zoho and GMX work as they are. For others, also add <code>EMAIL_HOST</code>, such as smtp.example.com:587.</p></div></details></>;
+  const { boot } = useApp(), how = boot.cloud!.email;
+  return how && MAIL[how] ? <p className={how === 'sent' || how === 'nothing new' ? 'sub' : 'note'}>{MAIL[how]}</p> : null;
 }
 
 export function Keep() {

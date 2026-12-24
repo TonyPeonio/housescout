@@ -126,7 +126,7 @@ export const preview = () => digest(new Date(+new Date(get('SELECT started_at FR
 function mailbox() {
   const e = settings().notify.email, env = process.env, user = (env.EMAIL_ADDRESS || e.user).trim(), pass = env.EMAIL_PASSWORD || e.pass, known = mailServer(user), [host, port] = (env.EMAIL_HOST || e.host).trim().split(':');
   const at = host ? { host, port: Number(port) || (env.EMAIL_HOST ? 465 : e.port) } : known;
-  return at && (user || e.from) && (pass || e.host) ? { ...at, user, pass, from: e.from || user, to: e.to.trim() || user } : null;
+  return at && (user || e.from) && (pass || e.host) ? { ...at, user, pass, from: e.from || user, to: e.to.trim() || env.EMAIL_TO?.trim() || user } : null;
 }
 async function post(d: Digest) {
   const m = mailbox();

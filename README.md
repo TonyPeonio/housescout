@@ -6,24 +6,32 @@ Finds houses to flip or rent out. It reads for-sale, foreclosure and auction lis
 
 ## Scraping your own areas
 
-The site starts with three example searches in Ohio and nearby states. Change them, add your own and favorite some addresses, then press **Scrape now**. GitHub opens with your searches already filled in, encrypted. Press **Create** there and go back to the site to watch it run. That's all there is to set up.
-
-Only the owner of this repository, and people they add to it, can start a scrape. GitHub checks that when you press Create, so the site needs no password or token.
+The site starts with three example searches in Ohio and nearby states. Change them, add your own and favorite some addresses, then press **Scrape now**. The first time, it asks for the site's password. After that, the browser stays signed in.
 
 | | Reads | Takes |
 |---|---|---|
 | **Scrape now** | New listings, price changes near the top of each site, and every favorite | 2 to 5 minutes |
-| **Scheduled**, twice a day | Everything | 10 to 40 minutes |
+| **Full scrape**, and the schedule twice a day | Everything | 10 to 40 minutes |
 
-To start a full scrape yourself, open the [Actions page](https://github.com/TonyPeonio/housescout/actions/workflows/scrape.yml) and press "Run workflow". Scheduled scrapes use the searches you last sent with Scrape now.
+Scheduled scrapes use the searches last sent with Scrape now, from whichever browser that was. A summary email follows each scrape, with changes to watched homes, the best new homes for each search, price drops, and auctions in the next week. Settings, under Alerts, can turn it off, send it less often or send it somewhere else.
 
-## Summary emails
+## Setting it up
 
-Turn on **Summary email** under Settings, Alerts. It covers changes to homes you watch, the best new homes for each search, price drops, and auctions in the next week. GitHub needs a mailbox to send it from, which you set up once:
+The repository's owner does this once, on a computer with this folder, [Node](https://nodejs.org) 24 and the [GitHub CLI](https://cli.github.com), signed in:
 
-1. Make an app password for one of your mailboxes. For Gmail, [do it here](https://myaccount.google.com/apppasswords); 2-Step Verification has to be on.
-2. [Add two secrets](https://github.com/TonyPeonio/housescout/settings/secrets/actions/new) to this repository: `EMAIL_ADDRESS` with the mailbox's address, and `EMAIL_PASSWORD` with the app password. For a provider that isn't recognized, also add `EMAIL_HOST`, such as `smtp.example.com:587`.
-3. Press Scrape now.
+```
+npm install
+node cloud/setup.ts
+```
+
+It opens a page that asks for two things:
+
+- **A password for the site.** Whoever knows it can start and stop scrapes, without a GitHub account. You press two green buttons on GitHub along the way.
+- **A mailbox to send the summaries from.** It needs an app password. For Gmail, [make one here](https://myaccount.google.com/apppasswords); 2-Step Verification has to be on.
+
+Run it again to change either one. Until there is a password, Scrape now opens GitHub instead, and only the owner can start a scrape there.
+
+**How the password works.** GitHub starts a scrape only for someone it knows, so the setup makes a small GitHub app that can run and stop this repository's scrapes. It can't read or change the code or any passwords. The app's key is published in [login.ts](shared/login.ts), locked with the password. Anyone can download the lock and guess, so use the long password the setup suggests or one like it.
 
 ## What is public and what isn't
 
@@ -35,7 +43,7 @@ GitHub Pages sites and this repository are public.
 | Which areas were scraped | Favorites, stages, notes and offers |
 | The code | Your costs, corrections and sold comps |
 
-Your side lives in your browser. It doesn't follow you to another device, and clearing site data erases it, so download a backup from **Settings** now and then. The scraper gets its copy through a GitHub issue, encrypted with a key that only the scraper can use. Listing remarks are read for scoring but not republished.
+Your side lives in your browser. It doesn't follow you to another device, and clearing site data erases it, so download a backup from **Settings** now and then. The scraper gets its copy encrypted with a key that only the scraper can use. Listing remarks are read for scoring but not republished.
 
 ## When it scrapes
 
@@ -82,7 +90,8 @@ It only answers this computer. To open it to other devices on your network, set 
 | `web/src/cloud` | What lets the site run without a server on GitHub Pages |
 | `cloud/plan.json` | The starter searches |
 | `cloud/new-key.ts` | Makes the key that keeps your searches private |
+| `cloud/setup.ts` | Sets the site's password and the mailbox for summaries |
 
-If you copy this repository, run `node cloud/new-key.ts | gh secret set HOUSESCOUT_KEY` once and commit `shared/key.ts`, so your copy has a key of its own.
+If you copy this repository, run `node cloud/new-key.ts | gh secret set HOUSESCOUT_KEY` once and commit `shared/key.ts`, so your copy has a key of its own. Then run the setup above.
 
 `npm test` runs the tests, `npm run typecheck` checks types, and `npm run build:pages` builds the hosted site.

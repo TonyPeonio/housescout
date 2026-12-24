@@ -2,6 +2,7 @@
 import { api } from '../../../server/api.ts';
 import { fingerprint, type Live, type Meta } from '../../../shared/plan.ts';
 import type { Cloud } from '../lib.tsx';
+import * as account from './account.ts';
 import { emit, listen } from './bus.ts';
 import type { Answer, Router } from './express.ts';
 import { FRESH } from './files.ts';
@@ -11,6 +12,8 @@ import { look, onDone, runPlan, runState } from './runner.ts';
 
 const router = api as unknown as ReturnType<typeof Router>, SENT = 'housescout.sent', DATA = `${import.meta.env.BASE_URL}data/`;
 let failed: string | null = null, waiting: Cloud['waiting'] = null;
+/** The searches behind the last scrape that ended while the page was open, and whether its listings were published. */
+let over: { plan: string | null; ok: boolean } | null = null;
 export { listen };
 
 /** What this browser sent, newest first: the id the scraper repeats, a fingerprint of the searches, and when. */
@@ -20,18 +23,39 @@ const sent = (): Sent[] => {
   // Earlier versions sent the searches with a token and kept only the fingerprint.
   try { return !s ? [] : s[0] === '[' ? JSON.parse(s) : [{ id: null, mark: s, at: '' }]; } catch { return []; }
 };
-let ready: { id: string; mark: string; link: string; paste: string | null } | null = null;
+let ready: { id: string; mark: string; box: string; link: string; paste: string | null } | null = null;
 async function cloud(): Promise<Cloud> {
   const plan = mine.plan(), mark = fingerprint(plan), list = sent(), meta = mine.published();
   if (ready?.mark !== mark) { const id = crypto.randomUUID().slice(0, 8); ready = { id, mark, ...(await github.ask({ ...plan, id })) }; }
-  const has = list.find((s) => s.id === (runPlan() ?? meta?.plan ?? null)), asked = list[0]?.id && list[0] !== has && Date.now() - +new Date(list[0].at) < 5 * 60_000;
-  return { repo: github.repo, url: github.workflowUrl, secrets: github.secretsUrl, link: ready.link, paste: ready.paste, plan: has?.mark === mark ? 'has' : asked && list[0].mark === mark ? 'asked' : has ? 'changed' : 'never', email: meta?.email ?? null, failed, waiting, at: meta?.at ?? null };
+  const has = list.find((s) => s.id === (runPlan() ?? (over?.ok ? over.plan : null) ?? meta?.plan ?? null)), asked = list[0]?.id && list[0] !== has && list[0].id !== over?.plan && Date.now() - +new Date(list[0].at) < 5 * 60_000;
+  return { login: await account.state(), repo: github.repo, url: github.workflowUrl, link: ready.link, paste: ready.paste, plan: has?.mark === mark ? 'has' : asked && list[0].mark === mark ? 'asked' : has ? 'changed' : 'never', email: meta?.email ?? null, failed, waiting, at: meta?.at ?? null };
+}
+
+/** Remembers what was sent and watches for the scrape to begin. */
+function sentOff() {
+  if (ready) localStorage.setItem(SENT, JSON.stringify([{ id: ready.id, mark: ready.mark, at: new Date().toISOString() } satisfies Sent, ...sent()].slice(0, 8)));
+  failed = null;
+  ready = null;
+  const tell = () => emit('data', { reason: 'cloud' });
+  tell();
+  void look(true);
+  // If nothing has begun by then, Scrape now can be pressed again.
+  setTimeout(tell, 5 * 60_000 + 1000);
 }
 
 type Own = (body: any) => unknown;
 const OWN: Record<string, Own> = {
-  // The link behind Scrape now was followed. Pressing Create happens on GitHub, so from here on it can only watch.
-  'POST /cloud/asked': () => { if (ready) localStorage.setItem(SENT, JSON.stringify([{ id: ready.id, mark: ready.mark, at: new Date().toISOString() } satisfies Sent, ...sent()].slice(0, 8))); failed = null; ready = null; emit('data', { reason: 'cloud' }); void look(true); },
+  'POST /cloud/login': async (b) => { await account.signIn(String(b?.password ?? '')); emit('data', { reason: 'cloud' }); },
+  'POST /cloud/logout': async () => { await account.signOut(); emit('data', { reason: 'cloud' }); },
+  'POST /cloud/scrape': async (b) => {
+    if (runState()) throw new Error("A scrape is already running. Press Scrape now again when it's done.");
+    await cloud();
+    await account.start(ready!.box, !b?.full);
+    sentOff();
+  },
+  'POST /cloud/stop': async () => { const r = runState(); if (r) await account.stop(r.id); },
+  // On a site without a password, the link behind Scrape now was followed. Pressing Create happens on GitHub, so it can only watch.
+  'POST /cloud/asked': sentOff,
   'GET /backup': () => mine.snapshot(),
   'POST /restore': async (b) => { if (b?.v !== 1 || !Array.isArray(b.searches) || typeof b.homes !== 'object') throw new Error('That is not a HouseScout backup file.'); await mine.apply({ ...b, synced: null }); emit('data', { reason: 'restore' }); },
 };
@@ -63,6 +87,7 @@ async function newer() {
   return true;
 }
 function finished(l: Live | null) {
+  over = l && { plan: l.plan, ok: l.state === 'done' };
   const have = mine.published()?.at ?? '';
   if (l?.data) { if (l.data.at > have) { localStorage.setItem(FRESH, JSON.stringify(l.data)); arrived(l.added); } }
   else if (l?.state === 'failed' && l.startedAt > have) { failed = l.url; emit('data', { reason: 'cloud' }); }

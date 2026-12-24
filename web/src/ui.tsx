@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Property } from '../../shared/types.ts';
 import { api, day, Link, short, STATUS, useApp, usd, type Row, type RunState } from './lib.tsx';
 
@@ -74,8 +75,30 @@ export const Empty = ({ title, children }: { title: string; children?: ReactNode
 export const Loading = ({ what }: { what: string }) => <p className="loading" role="status">Loading {what}…</p>;
 export const Problem = ({ msg, retry }: { msg: string; retry?: () => void }) => <div className="empty"><h2>That didn't load</h2><p>{msg}</p>{retry && <Btn onClick={retry}>Try again</Btn>}</div>;
 
-/** On GitHub Pages: opens GitHub with everything filled in. Pressing Create there starts the scrape. */
-export function Ask({ small }: { small?: boolean }) {
+/** On GitHub Pages: asks for the site's password. */
+export function SignIn({ onClose, then }: { onClose: () => void; then?: () => void }) {
+  const [pw, setPw] = useState(''), [bad, setBad] = useState(''), [busy, setBusy] = useState(false), id = useId(), box = useRef<HTMLInputElement>(null);
+  // An opening dialog puts the cursor on its close button.
+  useEffect(() => box.current?.focus(), []);
+  const go = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setBad('');
+    try { await api('/cloud/login', { password: pw }); onClose(); then?.(); } catch (x) { setBad((x as Error).message); setBusy(false); }
+  };
+  return createPortal(<Modal title="Sign in" onClose={onClose}><form className="signin" onSubmit={go}><p>Anyone can look at the listings. Starting a scrape takes this site's password.</p>
+    <input type="text" name="username" autoComplete="username" value="HouseScout" readOnly hidden />
+    <div className="field"><label className="lab" htmlFor={id}>Password</label><input ref={box} id={id} className="text" type="password" name="password" autoComplete="current-password" autoCapitalize="none" required value={pw} onChange={(e) => setPw(e.target.value)} aria-invalid={!!bad} aria-describedby={`${id}-s`} /><small className="sub" id={`${id}-s`}>{bad ? <b role="alert">{bad}</b> : 'This browser stays signed in until you sign out in Settings.'}</small></div>
+    <button type="submit" className="btn main" disabled={busy}>{busy ? 'Signing in…' : then ? 'Sign in and scrape' : 'Sign in'}</button></form></Modal>, document.body);
+}
+/** On GitHub Pages: starts a scrape, after the site's password if this browser hasn't given it yet. */
+export function Ask({ small, full }: { small?: boolean; full?: boolean }) {
+  const { boot, attempt } = useApp(), c = boot.cloud!, [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
+  if (!c.login) return full ? <a className="btn plain" href={c.url} target="_blank" rel="noreferrer" title="Opens GitHub. Press Run workflow there.">Full scrape</a> : <AskGitHub small={small} />;
+  const start = async () => { setBusy(true); await attempt(api('/cloud/scrape', { full }), full ? 'Starting a full scrape.' : 'Starting the scrape.'); setBusy(false); }, going = busy || c.plan === 'asked';
+  return <><Btn small={small} kind={full ? undefined : 'main'} icon={full ? undefined : 'refresh'} disabled={going} onClick={() => (c.login === 'in' ? void start() : setOpen(true))}>{full ? 'Full scrape' : going ? 'Starting…' : 'Scrape now'}</Btn>{open && <SignIn onClose={() => setOpen(false)} then={() => void start()} />}</>;
+}
+/** For a site without a password: opens GitHub with everything filled in. Pressing Create there starts the scrape. */
+function AskGitHub({ small }: { small?: boolean }) {
   const { boot, toast } = useApp(), c = boot.cloud!;
   const go = () => { if (c.paste) navigator.clipboard.writeText(c.paste).then(() => toast('Copied. Paste it into the box on GitHub, then press Create.'), () => toast('Your browser blocked the copy. Remove some drawn areas or old favorites and try again.', 'bad')); void api('/cloud/asked', {}); };
   return <a className={`btn main${small ? ' small' : ''}`} href={c.link} target="_blank" rel="noreferrer" onClick={go}><Icon n="refresh" size={small ? 15 : 17} />Scrape now</a>;
@@ -84,7 +107,7 @@ export function Ask({ small }: { small?: boolean }) {
 export function CloudNote({ bare }: { bare?: boolean }) {
   const { boot } = useApp(), c = boot.cloud;
   if (!c || c.plan === 'has') return null;
-  if (c.plan === 'asked') return <p className="note">Waiting for GitHub to start. If you haven't yet, press Create on the page that opened.</p>;
+  if (c.plan === 'asked') return <p className="note">{c.login ? 'The scrape is starting. Its progress shows here in about 20 seconds.' : "Waiting for GitHub to start. If you haven't yet, press Create on the page that opened."}</p>;
   if (boot.run) return <p className="note">The scrape running now doesn't have your latest changes. Press Scrape now again when it's done.</p>;
   return <p className="note withbtn"><span>{c.plan === 'changed' ? "The scraper doesn't have your latest changes yet. Scrape now sends them." : "Changes here filter the listings already published. To have your own areas and favorites scraped, press Scrape now. This browser's searches then replace the ones the scraper uses."}</span>{!bare && <Ask small />}</p>;
 }

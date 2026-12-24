@@ -20,7 +20,9 @@ export interface Settings {
 }
 /** Present only on GitHub Pages, where scraping happens on GitHub and everything personal stays in the browser. */
 export interface Cloud {
-  repo: string; url: string; secrets: string;
+  /** Whether this browser may start scrapes, or null if the site has no password and that happens on GitHub. */
+  login: 'in' | 'out' | null;
+  repo: string; url: string;
   /** Opens GitHub with the searches filled in, sealed. When they are too long for a link, `paste` goes on the clipboard. */
   link: string; paste: string | null;
   /** The searches the scraper works from: these ones, on their way, an earlier version of these, or not from this browser. */
