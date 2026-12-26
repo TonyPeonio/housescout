@@ -5,7 +5,7 @@ import type { Property, SavedSearch } from '../../shared/types.ts';
 import { facts, realDrop, usd, where, WORDS } from './alerts.ts';
 import { all, get, now } from './db.ts';
 import { listSearches, matching } from './searches.ts';
-import { kv, settings } from './settings.ts';
+import { DEFAULTS, kv, settings } from './settings.ts';
 import { props } from './store.ts';
 
 /** GitHub's computers run on UTC, where an evening scrape is already tomorrow. */
@@ -124,13 +124,16 @@ export const preview = () => digest(new Date(+new Date(get('SELECT started_at FR
 // ---------------------------------------------------------------- sending
 /** On GitHub the mailbox comes from repository secrets. On a computer it comes from Settings. */
 function mailbox() {
-  const e = settings().notify.email, env = process.env, user = (env.EMAIL_ADDRESS || e.user).trim(), pass = env.EMAIL_PASSWORD || e.pass, known = mailServer(user), [host, port] = (env.EMAIL_HOST || e.host).trim().split(':');
-  const at = host ? { host, port: Number(port) || (env.EMAIL_HOST ? 465 : e.port) } : known;
-  return at && (user || e.from) && (pass || e.host) ? { ...at, user, pass, from: e.from || user, to: e.to.trim() || env.EMAIL_TO?.trim() || user } : null;
+  const e = settings().notify.email, env = process.env;
+  // A password from the secrets only goes where the secrets or the list of known servers say, whatever Settings hold.
+  const own = env.EMAIL_PASSWORD ? { ...DEFAULTS.notify.email, pass: env.EMAIL_PASSWORD } : e;
+  const user = (env.EMAIL_ADDRESS || own.user).trim(), known = mailServer(user), [host, port] = (env.EMAIL_HOST || own.host).trim().split(':');
+  const at = host ? { host, port: Number(port) || (env.EMAIL_HOST ? 465 : own.port) } : known;
+  return at && (user || own.from) && (own.pass || own.host) ? { ...at, user, pass: own.pass, from: own.from || user, to: e.to.trim() || env.EMAIL_TO?.trim() || user } : null;
 }
 async function post(d: Digest) {
   const m = mailbox();
-  if (!m) throw Object.assign(new Error('Enter the address and app password of the mailbox to send from.'), { why: 'no mailbox' });
+  if (!m) throw Object.assign(new Error(process.env.EMAIL_PASSWORD ? 'EMAIL_PASSWORD is set, but EMAIL_ADDRESS is missing or its provider needs EMAIL_HOST, such as smtp.example.com:465. To set them on GitHub, run: node cloud/setup.ts' : 'Enter the address and app password of the mailbox to send from.'), { why: 'no mailbox' });
   try {
     const t = nodemailer.createTransport({ host: m.host, port: m.port, secure: m.port === 465, auth: m.user && m.pass ? { user: m.user, pass: m.pass } : undefined, connectionTimeout: 15_000, greetingTimeout: 15_000 });
     await t.sendMail({ from: { name: 'HouseScout', address: m.from }, to: m.to, subject: d.subject, text: d.text, html: d.html });

@@ -46,7 +46,15 @@ export async function applyPlan(plan: Plan, last: Meta | null) {
   for (const t of ['matches', 'alerts', 'searches', 'tracking', 'notes']) run(`DELETE FROM ${t}`);
   const s = plan.settings ?? {}, scrape: Record<string, number> = {};
   for (const [k, most] of Object.entries(MOST)) { const v = Number(s.scrape?.[k] ?? (DEFAULTS.scrape as any)[k]); scrape[k] = Math.max(1, Math.min(most, v || 1)); }
-  saveSettings({ ...DEFAULTS, ...(s.assumptions && { assumptions: s.assumptions }), ...(s.rehabRates && { rehabRates: s.rehabRates }), sources: s.sources ?? {}, favoriteDropPct: s.favoriteDropPct ?? 0, scrape, notify: { ...DEFAULTS.notify, ...s.notify, email: { ...DEFAULTS.notify.email, enabled: !!process.env.EMAIL_TO, ...s.notify?.email } } });
+  // Named one by one: a plan can come from a stranger, so it has no say in the mailbox, its server or its port.
+  const { email, ntfy, webhook, onlyWhenNew } = s.notify ?? {}, base = DEFAULTS.notify;
+  const notify = {
+    email: { ...base.email, enabled: email?.enabled ?? !!process.env.EMAIL_TO, to: email?.to ?? base.email.to, when: email?.when ?? base.email.when },
+    ntfy: { enabled: ntfy?.enabled ?? base.ntfy.enabled, server: ntfy?.server ?? base.ntfy.server, topic: ntfy?.topic ?? base.ntfy.topic },
+    webhook: { enabled: webhook?.enabled ?? base.webhook.enabled, url: webhook?.url ?? base.webhook.url },
+    onlyWhenNew: onlyWhenNew ?? base.onlyWhenNew,
+  };
+  saveSettings({ ...DEFAULTS, ...(s.assumptions && { assumptions: s.assumptions }), ...(s.rehabRates && { rehabRates: s.rehabRates }), sources: s.sources ?? {}, favoriteDropPct: s.favoriteDropPct ?? 0, scrape, notify });
   loadStore();
 
   const covered = new Set(last?.areas ?? []);
