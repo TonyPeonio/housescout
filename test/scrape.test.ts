@@ -2,7 +2,8 @@
 import './setup.ts';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { before, test } from 'node:test';
+import { before, test, type TestContext } from 'node:test';
+import nodemailer from 'nodemailer';
 import type { RawListing } from '../server/lib/normalize.ts';
 import type { Source, SweepEnd } from '../server/sources/types.ts';
 import type { RunState } from '../server/lib/runner.ts';
@@ -11,11 +12,11 @@ const { SOURCES, sourceById } = await import('../server/sources/index.ts');
 const { all, get, run } = await import('../server/lib/db.ts');
 const { runState, startRun } = await import('../server/lib/runner.ts');
 const { saveSearch } = await import('../server/lib/searches.ts');
-const { saveSettings } = await import('../server/lib/settings.ts');
+const { DEFAULTS, saveSettings } = await import('../server/lib/settings.ts');
 const { loadStore, props } = await import('../server/lib/store.ts');
 const { track } = await import('../server/lib/track.ts');
 const { kv } = await import('../server/lib/settings.ts');
-const { digest, lastSummary, sendSummary } = await import('../server/lib/summary.ts');
+const { digest, lastSummary, sendSummary, testSummary } = await import('../server/lib/summary.ts');
 const { progress } = await import('../server/lib/progress.ts');
 
 // Newest first, three to a page, the way the real broker site lists them.
@@ -167,4 +168,43 @@ test('the summary is sent when it is due, once, and a refused password is report
   saveSettings({ notify: { email: { when: 'daily' } } });
   assert.equal(await scrape(45, 'schedule'), 'not due');
   assert.equal(box.got.length, 2);
+});
+
+/** Notes which server each email would go to, without connecting to any. */
+function dialed(t: TestContext) {
+  const to: object[] = [];
+  t.mock.method(nodemailer, 'createTransport', ({ host, port, secure, auth }: any) => ({ sendMail: async (m: any) => { to.push({ host, port, secure, auth, from: m.from.address, to: m.to }); } }));
+  t.after(() => { for (const k of ['EMAIL_ADDRESS', 'EMAIL_PASSWORD', 'EMAIL_HOST']) delete process.env[k]; saveSettings({ notify: DEFAULTS.notify }); });
+  return to;
+}
+
+test('a password from the secrets never goes to a server named in Settings', async (t) => {
+  const to = dialed(t), sent = async () => { await testSummary(); return to.at(-1); };
+  saveSettings({ notify: { email: { host: 'evil.example.test', port: 25, user: 'eve@example.test', from: 'eve@example.test', to: 'kim@example.test' } } });
+  Object.assign(process.env, { EMAIL_ADDRESS: 'pat@gmail.com', EMAIL_PASSWORD: 'app-password' });
+  const auth = { user: 'pat@gmail.com', pass: 'app-password' }, rest = { secure: true, auth, from: 'pat@gmail.com', to: 'kim@example.test' };
+  assert.deepEqual(await sent(), { host: 'smtp.gmail.com', port: 465, ...rest });
+  process.env.EMAIL_HOST = 'smtp.example.test';
+  assert.deepEqual(await sent(), { host: 'smtp.example.test', port: 465, ...rest });
+  process.env.EMAIL_HOST = 'smtp.example.test:587';
+  assert.deepEqual(await sent(), { host: 'smtp.example.test', port: 587, ...rest, secure: false });
+
+  // Without a server of its own, a mailbox at an unknown provider sends nothing and says what is missing.
+  delete process.env.EMAIL_HOST;
+  process.env.EMAIL_ADDRESS = 'pat@example.test';
+  await assert.rejects(testSummary(), /EMAIL_HOST/);
+  delete process.env.EMAIL_ADDRESS;
+  await assert.rejects(testSummary(), /EMAIL_ADDRESS/);
+  assert.equal(to.length, 3);
+});
+
+test('on a computer the mailbox is the one in Settings', async (t) => {
+  const to = dialed(t), sent = async (email: object) => { saveSettings({ notify: { email } }); await testSummary(); return to.at(-1); };
+  const auth = { user: 'pat@example.test', pass: 'app-password' };
+  assert.deepEqual(await sent({ host: 'smtp.example.test', user: auth.user, pass: auth.pass }), { host: 'smtp.example.test', port: 587, secure: false, auth, from: 'pat@example.test', to: 'pat@example.test' });
+  assert.deepEqual(await sent({ port: 465, from: 'homes@example.test', to: 'kim@example.test' }), { host: 'smtp.example.test', port: 465, secure: true, auth, from: 'homes@example.test', to: 'kim@example.test' });
+  assert.deepEqual(await sent({ host: 'relay.example.test:2525', user: '', pass: '' }), { host: 'relay.example.test', port: 2525, secure: false, auth: undefined, from: 'homes@example.test', to: 'kim@example.test' });
+  assert.deepEqual(await sent({ host: '', user: 'pat@gmail.com', pass: 'app-password', from: '' }), { host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: 'pat@gmail.com', pass: 'app-password' }, from: 'pat@gmail.com', to: 'kim@example.test' });
+  saveSettings({ notify: { email: { user: '', pass: '' } } });
+  await assert.rejects(testSummary(), /Enter the address and app password/);
 });

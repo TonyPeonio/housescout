@@ -200,6 +200,16 @@ test('summaries go out by default once there is someone to send them to', async 
   } finally { delete process.env.EMAIL_TO; }
 });
 
+test('a plan cannot choose the mail server, port or sender', async () => {
+  const { DEFAULTS, settings } = await import('../server/lib/settings.ts'), apply = (notify: object) => applyPlan({ v: 1, searches: [], watch: [], settings: { notify } }, null);
+  const asked = { ntfy: { enabled: true, server: 'https://push.example.test', topic: 'homes' }, webhook: { enabled: true, url: 'https://hook.example.test/a' }, onlyWhenNew: false };
+  try {
+    await apply({ ...asked, email: { enabled: true, to: 'kim@example.test', when: 'daily', host: 'evil.example.test:25', port: 25, user: 'eve@example.test', pass: 'x', from: 'eve@example.test' } });
+    assert.deepEqual(settings().notify, { ...asked, email: { ...DEFAULTS.notify.email, enabled: true, to: 'kim@example.test', when: 'daily' } });
+  } finally { await apply({}); }
+  assert.deepEqual(settings().notify, DEFAULTS.notify);
+});
+
 test('searches too long for a link go by clipboard', async () => {
   const key = newKey(), points = Array.from({ length: 900 }, () => [40 + Math.random(), -82 + Math.random()]);
   const v = visit(out(1), {}, [['POST', '/searches', { name: 'Drawn', criteria: { locations: [{ kind: 'polygon', points, label: 'Mine' }], excludeLocations: [] }, notify }], ['GET', '/bootstrap']], { key: key.seal });
